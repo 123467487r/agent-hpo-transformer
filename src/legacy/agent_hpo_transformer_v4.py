@@ -1,0 +1,1367 @@
+"""HPO Agent v4: multi-action LLM agent; objective = clean validation localization error (cm).
+
+Strictly follows docs/ppt/agent11_prompt_v4.md. Does not modify existing scripts/results/docs.
+Outputs: results/agent_hpo_v4/
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import zlib
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import torch
+import requests
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+
+from train_transformer_weights import (
+    TraceTransformerWeightHead, _make_samples, _prepare_scene_entry,
+    _trace_features, _compute_J, _residual, X2, Y2,
+)
+from taskb_b1_weights import _metrics_for_targets, _apply_perturb, PERT
+from perturb_data import _perturb
+from common import DATA_DIR, PROJECT_ROOT
+from taskb_benchmark import X_COMMON, Y_COMMON
+
+OUT = PROJECT_ROOT / "results" / "agent_hpo_v4"
+MANIFEST = PROJECT_ROOT / "data" / "sim" / "v1_full" / "trainval60_manifest.json"
+CONFIG_CSV = PROJECT_ROOT / "data" / "sim" / "v1_full" / "config.csv"
+V1 = DATA_DIR
+VF = DATA_DIR.parent / "v1_full"
+SEEDS = [20261229, 20261230]
+
+SPACE = {
+    "lr": [3e-4, 1e-3, 3e-3],
+    "d_model": [16, 32, 48],
+    "n_layers": [1, 2],
+    "n_heads": [2, 4],
+    "d_ff": [64, 128, 256],
+    "dropout": [0.0, 0.1],
+    "loss_w": [0.02, 0.1],
+    "epochs": [10, 20, 30],
+}
+BASELINE_HPO = {"lr": 1e-3, "d_model": 32, "n_layers": 2, "n_heads": 4,
+                "d_ff": 128, "dropout": 0.0, "loss_w": 0.02, "epochs": 30}
+DEFAULT_MODE_MIX = {"clean": 2, "mild": 2, "severe": 2}
+FLOAT_KEYS = {"lr", "dropout", "loss_w"}
+MAX_ACTIONS = 18
+MAX_TRIALS = 8
+MAX_SIM = 1
+WALL_BUDGET_S = 2400.0  # 40 min hard cap
+
+SYSTEM_PROMPT = (
+    "You are a multi-action HPO/data Agent for a small hand-written Transformer weight head "
+    "used with differentiable BP on through-wall radar B-scan data. Primary objective: MINIMIZE "
+    "clean_loc_err_cm = mean localization error (cm) on 6 clean validation samples (seeds "
+    "[20261229, 20261230] mean, lower is better). clean_val_loss is auxiliary only. "
+    "Actions (return strict JSON with action, top-level fields, reason):\n"
+    "- SET_HPO e.g. {\"action\":\"SET_HPO\",\"config\":{\"lr\":0.003,\"d_model\":48,\"n_layers\":2,\"n_heads\":4,\"d_ff\":256,\"dropout\":0.1,\"loss_w\":0.02,\"epochs\":30},\"reason\":\"...\"}\n"
+    "- SELECT_DATA e.g. {\"action\":\"SELECT_DATA\",\"scene_filter\":{\"wall_material\":\"concrete\",\"max_scenes\":12},\"reason\":\"...\"} or {\"action\":\"SELECT_DATA\",\"scene_ids\":[\"scene_0001\",\"scene_0005\"],\"reason\":\"...\"}\n"
+    "- AUGMENT e.g. {\"action\":\"AUGMENT\",\"mode_mix\":{\"clean\":2,\"mild\":2,\"severe\":2},\"custom\":[{\"noise_snr_db\":20,\"jitter_ps\":50,\"gain_jitter\":0.05,\"dropout\":0.05,\"count\":2}],\"reason\":\"...\"}\n"
+    "- TRAIN_EVAL {\"action\":\"TRAIN_EVAL\",\"reason\":\"...\"} (the ONLY action that trains/evaluates; costs 1 trial)\n"
+    "- DIAGNOSE {\"action\":\"DIAGNOSE\",\"reason\":\"...\"} (free; at most once per trial)\n"
+    "- SIMULATE_SCENE e.g. {\"action\":\"SIMULATE_SCENE\",\"scene_id\":\"scene_0002\",\"reason\":\"...\"} (max 1; only from sim_candidates)\n"
+    "- STOP {\"action\":\"STOP\",\"reason\":\"...\"}\n"
+    "IMPORTANT: the default data recipe (48 scenes / 192 samples, 2/2/2) is the baseline data. "
+    "Changing only HPO rarely gives large improvement; you are strongly encouraged to try at least one "
+    "data action (SELECT_DATA / AUGMENT / SIMULATE_SCENE) before TRAIN_EVAL. "
+    "SET_HPO/SELECT_DATA/AUGMENT only configure; they do NOT train or score. "
+    "Do not repeat an HPO/data combination already evaluated or already set, and do not set the current HPO again. "
+    "Never mention or assume test_v1/v3/OOD data."
+)
+
+def _cfg_key(cfg):
+    return json.dumps({k: cfg[k] for k in SPACE}, sort_keys=True)
+
+
+def _sanitize_hpo(cfg):
+    if not isinstance(cfg, dict):
+        return None
+    out = {}
+    try:
+        for k, choices in SPACE.items():
+            if k not in cfg:
+                return None
+            v = float(cfg[k])
+            if k in FLOAT_KEYS:
+                out[k] = min(choices, key=lambda c: abs(float(c) - v))
+            else:
+                out[k] = int(min(choices, key=lambda c: abs(int(c) - int(round(v)))))
+        if out["d_model"] % out["n_heads"] != 0:
+            return None
+        return out
+    except Exception:
+        return None
+
+
+def _extract_json(text):
+    s = text.strip()
+    s = re.sub(r"^```(?:json)?\s*", "", s)
+    s = re.sub(r"\s*```$", "", s)
+    try:
+        return json.loads(s)
+    except Exception:
+        pass
+    m = re.search(r"\{.*\}", s, flags=re.S)
+    if not m:
+        raise ValueError("no JSON object")
+    return json.loads(m.group(0))
+
+
+def _loss_components_w(model, batch, device, loss_w):
+    feats = torch.tensor(np.stack([b["features"] for b in batch]), device=device)
+    J = np.stack([b["J"] for b in batch]).astype(np.float32)
+    J = torch.tensor(J, device=device).reshape(len(batch), batch[0]["J"].shape[0], -1)
+    G = torch.tensor(np.stack([b["G"] for b in batch]), device=device)
+    locf = torch.tensor(np.stack([b["loc"] for b in batch]), device=device, dtype=torch.float32)
+    w = model(feats)
+    I = torch.einsum("bi,bip->bp", w, J)
+    I_loc = I * locf
+    G_loc = G * locf
+    G_hat = G_loc / (G_loc.norm(dim=1, keepdim=True) + 1e-8)
+    I_hat = I_loc / (I_loc.norm(dim=1, keepdim=True) + 1e-8)
+    loss_cos = (1.0 - (I_hat * G_hat).sum(dim=1)).mean()
+    E_in = I_loc.sum(dim=1) / (I.sum(dim=1) + 1e-8)
+    loss_energy = (1.0 - E_in).mean()
+    loss_wt = ((w - 1.0) ** 2).mean()
+    total = loss_cos + 1.0 * loss_energy + float(loss_w) * loss_wt
+    return total, loss_cos, loss_energy, loss_wt
+
+
+def _mean_loss_groups(model, samples, device, loss_w):
+    if not samples:
+        return None
+    model.eval()
+    with torch.no_grad():
+        vals = []
+        for s in range(0, len(samples), 8):
+            t, *_ = _loss_components_w(model, samples[s:s + 8], device, loss_w)
+            vals.append(float(t.cpu()))
+    return float(np.mean(vals))
+
+
+def _loss_breakdown(model, samples, device, loss_w):
+    model.eval()
+    tot = cos = en = wt = 0.0
+    with torch.no_grad():
+        n = 0
+        for s in range(0, len(samples), 8):
+            b = samples[s:s + 8]
+            t, c, e, w = _loss_components_w(model, b, device, loss_w)
+            tot += float(t.cpu()) * len(b); cos += float(c.cpu()) * len(b)
+            en += float(e.cpu()) * len(b); wt += float(w.cpu()) * len(b); n += len(b)
+    return {"total": tot / n, "cos": cos / n, "energy": en / n, "weight": wt / n}
+
+
+def _loc_records(model, loc_samples, device):
+    """Localization errors (cm) on samples with 1 cm J maps (J shape 60x281x141)."""
+    model.eval()
+    recs = []
+    with torch.no_grad():
+        for s in loc_samples:
+            ft = torch.tensor(s["features"][None], device=device)
+            w = model(ft)[0]
+            J = torch.tensor(s["J"].astype(np.float32), device=device)
+            img = torch.tensordot(w, J, dims=([0], [0])).cpu().numpy()
+            m = _metrics_for_targets(img, s["entry"]["targets"], s["entry"]["wall_back"])
+            recs.append({"scene": s["entry"]["scene_id"], "mode": s["mode"],
+                         "wall_material": s["entry"]["meta"]["wall"]["material"],
+                         "n_targets": len(s["entry"]["targets"]),
+                         "err_cm": None if m["err_dist_m"] in ("", None) else float(m["err_dist_m"]) * 100})
+    return recs
+
+
+def _mean_loc_cm(model, loc_samples, device):
+    rs = _loc_records(model, loc_samples, device)
+    vals = [r["err_cm"] for r in rs if r["err_cm"] is not None]
+    return float(np.mean(vals)) if vals else float("inf")
+
+
+def _loc_group_means(recs, key):
+    out = {}
+    for k in sorted({str(r[key]) for r in recs}):
+        vals = [r["err_cm"] for r in recs if str(r[key]) == k and r["err_cm"] is not None]
+        out[k] = float(np.mean(vals)) if vals else None
+    return out
+
+
+def _train_seed_diag_v4(hpo, train_samples, val_all, val_clean, val_all_loc, val_clean_loc, device, seed):
+    """Train one seed; select best epoch by clean_loc_err_cm (tie: lower clean_val_loss)."""
+    torch.manual_seed(seed); np.random.seed(seed)
+    n_feat = train_samples[0]["features"].shape[1]
+    model = TraceTransformerWeightHead(
+        n_tokens=60, n_feat=n_feat, d_model=hpo["d_model"], n_heads=hpo["n_heads"],
+        n_layers=hpo["n_layers"], d_ff=hpo["d_ff"], dropout=hpo["dropout"],
+    ).to(device)
+    opt = torch.optim.Adam(model.parameters(), lr=hpo["lr"], weight_decay=1e-4)
+    rng = np.random.default_rng(seed)
+    model.eval()
+    with torch.no_grad():
+        init_loc = _mean_loc_cm(model, val_clean_loc, device)
+        init_loss = _mean_loss_groups(model, val_clean, device, hpo["loss_w"])
+    best_loc, best_clean_loss = init_loc, init_loss
+    best_epoch = 0
+    best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+    log = []
+    t0 = time.perf_counter()
+    for ep in range(1, hpo["epochs"] + 1):
+        model.train(); idx = rng.permutation(len(train_samples)); losses = []
+        for s in range(0, len(idx), 16):
+            batch = [train_samples[j] for j in idx[s:s + 16]]
+            opt.zero_grad()
+            loss, *_ = _loss_components_w(model, batch, device, hpo["loss_w"])
+            loss.backward(); opt.step()
+            losses.append(float(loss.detach().cpu()))
+        model.eval()
+        with torch.no_grad():
+            clean_loss = _mean_loss_groups(model, val_clean, device, hpo["loss_w"])
+        loc_err = _mean_loc_cm(model, val_clean_loc, device)
+        if (loc_err < best_loc - 1e-12) or (abs(loc_err - best_loc) <= 1e-12 and clean_loss < best_clean_loss - 1e-12):
+            best_loc, best_clean_loss = loc_err, clean_loss; best_epoch = ep
+            best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+        log.append({"epoch": ep, "train_loss": float(np.mean(losses)),
+                    "clean_val_loss": float(clean_loss), "clean_loc_err_cm": float(loc_err)})
+    model.load_state_dict(best_state); model.eval()
+    mixed = _mean_loss_groups(model, val_all, device, hpo["loss_w"])
+    comp_clean = _loss_breakdown(model, val_clean, device, hpo["loss_w"])
+    comp_mixed = _loss_breakdown(model, val_all, device, hpo["loss_w"])
+    mode_loss = {m: _mean_loss_groups(model, [s for s in val_all if s["mode"] == m], device, hpo["loss_w"])
+                 for m in ["clean", "mild", "severe"]}
+    grp_mat = {}; grp_nt = {}
+    for mat in sorted({s["entry"]["meta"]["wall"]["material"] for s in val_clean}):
+        grp_mat[mat] = _mean_loss_groups(model, [s for s in val_clean if s["entry"]["meta"]["wall"]["material"] == mat], device, hpo["loss_w"])
+    for ntg in sorted({len(s["entry"]["targets"]) for s in val_clean}):
+        grp_nt[str(ntg)] = _mean_loss_groups(model, [s for s in val_clean if len(s["entry"]["targets"]) == ntg], device, hpo["loss_w"])
+    per_scene_loss = {sid: _mean_loss_groups(model, [s for s in val_clean if s["entry"]["scene_id"] == sid], device, hpo["loss_w"])
+                      for sid in sorted({s["entry"]["scene_id"] for s in val_clean})}
+    # localization diagnostics on 1 cm J maps (all 18 val samples; clean/mild/severe)
+    loc_recs = _loc_records(model, val_all_loc, device)
+    loc_clean_recs = _loc_records(model, val_clean_loc, device)
+    loc_clean_vals = [r["err_cm"] for r in loc_clean_recs if r["err_cm"] is not None]
+    clean_loc = float(np.mean(loc_clean_vals))
+    mode_loc = _loc_group_means(loc_recs, "mode")
+    wall_loc = _loc_group_means(loc_clean_recs, "wall_material")
+    nt_loc = _loc_group_means(loc_clean_recs, "n_targets")
+    per_scene_loc = {r["scene"]: r["err_cm"] for r in loc_clean_recs}
+    train_at_best = log[best_epoch - 1]["train_loss"] if best_epoch > 0 and log else log[-1]["train_loss"]
+    return {"seed": seed, "clean_loc_err_cm": float(clean_loc),
+            "clean_val_loss": float(best_clean_loss), "mixed_val_loss": float(mixed),
+            "best_epoch": int(best_epoch), "train_loss_best": float(train_at_best),
+            "train_loss_last": float(log[-1]["train_loss"]),
+            "components_clean": comp_clean, "components_mixed": comp_mixed,
+            "mode_val_loss": mode_loss, "group_wall_material": grp_mat,
+            "group_n_targets": grp_nt, "per_scene_clean_val_loss": per_scene_loss,
+            "mode_loc_err_cm": mode_loc, "group_wall_material_loc_err_cm": wall_loc,
+            "group_n_targets_loc_err_cm": nt_loc, "per_scene_clean_loc_err_cm": per_scene_loc,
+            "loc_records": loc_recs,
+            "elapsed_s": time.perf_counter() - t0, "log": log, "model": model}
+
+
+def _avg_dict_list(ds):
+    keys = ds[0].keys(); out = {}
+    for k in keys:
+        vals = [d[k] for d in ds if d[k] is not None]
+        out[k] = float(np.mean(vals)) if vals else None
+    return out
+
+
+def _recipe_summary(recipe):
+    return {"scene_ids": recipe["scene_ids"], "n_scenes": len(recipe["scene_ids"]),
+            "mode_mix": recipe["mode_mix"], "custom": recipe["custom"]}
+
+
+def _recipe_key(recipe):
+    canon = {"scene_ids": sorted(recipe["scene_ids"]),
+             "mode_mix": {k: int(recipe["mode_mix"].get(k, 0)) for k in ["clean", "mild", "severe"]},
+             "custom": sorted([json.dumps(c, sort_keys=True) for c in recipe["custom"]])}
+    h = hashlib.md5(json.dumps(canon, sort_keys=True).encode()).hexdigest()[:12]
+    return h, canon
+
+
+def _fallback_custom_validate(custom):
+    if not isinstance(custom, list):
+        return None
+    out = []
+    for c in custom:
+        if not isinstance(c, dict):
+            return None
+        try:
+            spec = {"noise_snr_db": float(c.get("noise_snr_db", 30)),
+                    "jitter_ps": float(c.get("jitter_ps", 0)),
+                    "gain_jitter": float(c.get("gain_jitter", 0.0)),
+                    "dropout": float(c.get("dropout", 0.0)),
+                    "count": int(c.get("count", 1))}
+        except Exception:
+            return None
+        if spec["count"] < 1 or spec["count"] > 6:
+            return None
+        if spec["noise_snr_db"] < 5 or spec["noise_snr_db"] > 60:
+            return None
+        if spec["jitter_ps"] < 0 or spec["jitter_ps"] > 200:
+            return None
+        if spec["gain_jitter"] < 0 or spec["gain_jitter"] > 0.5:
+            return None
+        if spec["dropout"] < 0 or spec["dropout"] > 0.5:
+            return None
+        out.append(spec)
+    return out
+
+
+class HPOAgentV4:
+    def __init__(self, out_dir: Path, max_actions=MAX_ACTIONS, max_trials=MAX_TRIALS, max_sim=MAX_SIM):
+        self.out_dir = out_dir
+        self.logs_dir = out_dir / "logs"; self.logs_dir.mkdir(parents=True, exist_ok=True)
+        self.sim_logs = out_dir / "sim_logs"; self.sim_logs.mkdir(parents=True, exist_ok=True)
+        self.max_actions = max_actions; self.max_trials = max_trials; self.max_sim = max_sim
+        self.actions_used = 0; self.trials_used = 0; self.sim_used = 0
+        self.t_start = time.perf_counter()
+        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        man = json.loads(MANIFEST.read_text(encoding="utf-8"))
+        self.train48 = list(man["train48"]); self.val12 = list(man["val12"])
+        self.val_forbidden = set(self.val12)
+        # candidates for SIMULATE_SCENE: un-simulated, split=train, n_targets=1
+        self.sim_candidates = self._make_sim_candidates()
+        (out_dir / "sim_candidates.json").write_text(json.dumps(self.sim_candidates, indent=2, ensure_ascii=False), encoding="utf-8")
+        self.pool = list(self.train48)  # all train48 (16 empty included in pool; sample builder skips empty)
+        self.pool_meta = {s: self._scene_meta_quick(s) for s in self.pool}
+        # caches
+        self.entry_cache = {}
+        self.unit_cache = {}  # unit key -> sample dict
+        self.recipe_cache = {}  # recipe hash -> list sample dicts
+        # validation samples (18 mixed; 6 clean)
+        print("building validation samples ...", flush=True)
+        val_entries = [_prepare_scene_entry("v1_full", VF, s) for s in self.val12]
+        val_entries = [e for e in val_entries if e["targets"]]
+        self.val_all = _make_samples(val_entries, [("clean", 1), ("mild", 1), ("severe", 1)], 70000, X2, Y2)
+        self.val_clean = [s for s in self.val_all if s["mode"] == "clean"]
+        print("building 1 cm clean/mild/severe validation J maps for localization error ...", flush=True)
+        self.val_all_loc = _make_samples(val_entries, [("clean", 1), ("mild", 1), ("severe", 1)], 70000, X_COMMON, Y_COMMON)
+        self.val_clean_loc = [s for s in self.val_all_loc if s["mode"] == "clean"]
+        print(f"val_all={len(self.val_all)} val_clean={len(self.val_clean)} "
+              f"val_all_loc={len(self.val_all_loc)} val_clean_loc={len(self.val_clean_loc)}", flush=True)
+        # default recipe and current state
+        self.default_recipe = self._normalize_recipe({"scene_ids": list(self.train48), "mode_mix": dict(DEFAULT_MODE_MIX), "custom": []})
+        self.recipe = json.loads(json.dumps(self.default_recipe))
+        self.hpo = dict(BASELINE_HPO)
+        self.trials = []
+        self.memory = []
+        self.tried_combos = set()
+        self.last_trial = None
+        self.last_diag = None
+        self.last_diag_trial_id = None
+        self.last_action_info = None
+        self.best = None
+        self.recipes_seen = {}
+        self.no_improve = 0
+        self.setup_streak = 0
+        self.stop_reason = None
+        self.seen_set_hpos = set()
+        self.action_counts = {}
+        self.duplicate_rejections = 0
+        self.retry_count = 0
+        self.fallback_count = 0
+        self.data_action_used = False
+        self.llm_calls = 0; self.llm_errors = 0
+        self.llm_available = bool(os.environ.get("ANTHROPIC_AUTH_TOKEN") or os.environ.get("DEEPSEEK_API_KEY"))
+        self.key = os.environ.get("ANTHROPIC_AUTH_TOKEN") or os.environ.get("DEEPSEEK_API_KEY")
+        self.base_url = os.environ.get("ANTHROPIC_BASE_URL", "https://api.deepseek.com/anthropic")
+        self.model_name = os.environ.get("ANTHROPIC_MODEL", "deepseek-chat")
+        self.llm_calls = 0; self.llm_errors = 0
+        # baseline reference (default data + baseline HPO), not counted in trial budget
+        print("baseline reference ...", flush=True)
+        self.baseline = self.run_trial_eval(self.default_recipe, dict(BASELINE_HPO), tag="baseline", source="baseline_ref")
+        self.baseline.pop("model_states", None)
+        self.tried_combos.add((self.baseline["recipe_hash"], _cfg_key(BASELINE_HPO)))
+        self.seen_set_hpos.add((self.baseline["recipe_hash"], _cfg_key(BASELINE_HPO)))
+        self.recipes_seen[self.baseline["recipe_hash"]] = {"recipe": self.default_recipe, "trial": 0,
+                                                             "clean_loc_err_cm_mean": self.baseline["clean_loc_err_cm_mean"],
+                                                             "clean_val_loss_mean": self.baseline["clean_val_loss_mean"]}
+        print(f"baseline clean_loc_err_cm={self.baseline['clean_loc_err_cm_mean']:.4f} ± {self.baseline['clean_loc_err_cm_std']:.4f} cm "
+              f"clean_val={self.baseline['clean_val_loss_mean']:.6f} mixed={self.baseline['mixed_val_loss_mean']:.6f} "
+              f"elapsed={self.baseline['elapsed_s']:.1f}s", flush=True)
+
+    # ---------- pool / simulation helpers ----------
+    def _scene_meta_quick(self, sid):
+        p = VF / sid / "meta.json"
+        if not p.exists():
+            return None
+        m = json.loads(p.read_text(encoding="utf-8"))
+        return {"scene_id": sid, "wall_material": m.get("wall", {}).get("material"),
+                "wall_thickness_m": m.get("wall", {}).get("thickness_actual_m"),
+                "n_targets": len(m.get("targets", [])), "split": m.get("split", "")}
+
+    def _make_sim_candidates(self):
+        rows = list(csv.DictReader(CONFIG_CSV.open(encoding="utf-8-sig")))
+        unsim = []
+        for r in rows:
+            sid = r["scene_id"]
+            if (VF / sid / "scene.npy").exists():
+                continue
+            if r["split"] != "train" or int(r["n_targets"]) != 1 or r["is_ood_wall"].lower() == "true":
+                continue
+            if sid in self.val12:
+                continue
+            unsim.append(r)
+        # pick 6 covering different materials/thickness: one per material then next different thickness
+        chosen = []
+        used = set()
+        for mat in ["gypsum", "plywood", "brick", "concrete"]:
+            cands = [r for r in unsim if r["wall_material"] == mat and r["scene_id"] not in used]
+            for r in cands[:2]:
+                chosen.append({"scene_id": r["scene_id"], "wall_material": mat,
+                               "wall_thickness_m": float(r["wall_thickness_m"]),
+                               "n_targets": int(r["n_targets"]), "split": r["split"],
+                               "wall_config": r.get("wall_config", "")})
+                used.add(r["scene_id"])
+                if len([c for c in chosen if c["wall_material"] == mat]) >= 2:
+                    break
+            if len(chosen) >= 6:
+                break
+        # ensure at least 4
+        if len(chosen) < 4:
+            for r in unsim:
+                if r["scene_id"] not in used:
+                    chosen.append({"scene_id": r["scene_id"], "wall_material": r["wall_material"],
+                                   "wall_thickness_m": float(r["wall_thickness_m"]),
+                                   "n_targets": int(r["n_targets"]), "split": r["split"],
+                                   "wall_config": r.get("wall_config", "")})
+                    used.add(r["scene_id"])
+                    if len(chosen) >= 6: break
+        return chosen[:6]
+
+    def elapsed(self):
+        return time.perf_counter() - self.t_start
+
+    def time_left(self):
+        return WALL_BUDGET_S - self.elapsed()
+
+    def _get_entry(self, sid):
+        if sid in self.entry_cache:
+            return self.entry_cache[sid]
+        e = _prepare_scene_entry("v1_full", VF, sid)
+        self.entry_cache[sid] = e
+        return e
+
+    def _normalize_recipe(self, r):
+        sc = [s for s in r.get("scene_ids", [])]
+        mm = {k: int(r.get("mode_mix", DEFAULT_MODE_MIX).get(k, 0)) for k in ["clean", "mild", "severe"]}
+        mm = {k: max(0, min(6, v)) for k, v in mm.items()}
+        custom = _fallback_custom_validate(r.get("custom", [])) or []
+        return {"scene_ids": sorted(sc), "mode_mix": mm, "custom": custom}
+
+    def _unit_keys_for_recipe(self, recipe):
+        keys = []
+        for sid in recipe["scene_ids"]:
+            e = self._get_entry(sid)
+            if not e["targets"]:
+                continue
+            for mode in ["clean", "mild", "severe"]:
+                cnt = int(recipe["mode_mix"].get(mode, 0))
+                for k in range(cnt):
+                    keys.append((sid, mode, "standard", k))
+            for ci, c in enumerate(recipe["custom"]):
+                spec_key = json.dumps(c, sort_keys=True)
+                for k in range(int(c["count"])):
+                    keys.append((sid, f"custom_{ci}", spec_key, k))
+        return keys
+
+    def _unit_sample(self, sid, mode, spec_key, k):
+        key = (sid, mode, spec_key, k)
+        if key in self.unit_cache:
+            return self.unit_cache[key]
+        if len(self.unit_cache) >= 384:
+            raise RuntimeError("total sample cache limit 384 exceeded")
+        e = self._get_entry(sid)
+        if not e["targets"]:
+            return None
+        scene_num = int(sid.split("_")[1])
+        if mode in ("clean", "mild", "severe"):
+            seed = 50000 + scene_num * 1000 + {"clean": 0, "mild": 100, "severe": 300}[mode] + k
+            scene_p = _apply_perturb(e["arr"], e["meta"], mode, seed)
+            sample_mode = mode
+        else:
+            spec = json.loads(spec_key)
+            seed = 60000 + scene_num * 1000 + (zlib.crc32(spec_key.encode()) % 900) + k
+            ref = float(np.sqrt(np.mean(e["arr"].astype(np.float64) ** 2)))
+            sigma = ref / (10.0 ** (float(spec["noise_snr_db"]) / 20.0))
+            args = SimpleNamespace(time_jitter_ns=float(spec["jitter_ps"]) / 1000.0,
+                                   gain_jitter=float(spec["gain_jitter"]),
+                                   dropout=float(spec["dropout"]),
+                                   noise_snr_db=float(spec["noise_snr_db"]))
+            scene_p = _perturb(e["arr"], np.random.default_rng(seed), args, float(e["meta"]["data"]["dt_s"]), sigma)
+            sample_mode = mode
+        resid = _residual(scene_p)
+        feat = _trace_features(scene_p, resid)
+        J = _compute_J(resid, e["meta"], X2, Y2).astype(np.float16)
+        Xg, Yg = np.meshgrid(X2, Y2, indexing="ij")
+        G = np.zeros_like(Xg, dtype=np.float32); loc = np.zeros_like(Xg, dtype=bool)
+        for tx, ty in e["targets"]:
+            G += np.exp(-((Xg - tx) ** 2 + (Yg - ty) ** 2) / (2 * 0.08 ** 2)).astype(np.float32)
+            loc |= (np.abs(Xg - tx) <= 0.40) & (np.abs(Yg - ty) <= 0.40)
+        s = {"entry": e, "mode": sample_mode, "seed": seed, "features": feat, "J": J,
+             "G": G.reshape(-1), "loc": loc.reshape(-1),
+             "x_grid": Xg.reshape(-1).astype(np.float32), "y_grid": Yg.reshape(-1).astype(np.float32)}
+        self.unit_cache[key] = s
+        return s
+
+    def build_samples(self, recipe):
+        h, canon = _recipe_key(recipe)
+        if h in self.recipe_cache:
+            return self.recipe_cache[h]
+        keys = self._unit_keys_for_recipe(recipe)
+        if len(keys) > 384:
+            raise RuntimeError(f"recipe has {len(keys)} samples > 384")
+        samples = []
+        for sid, mode, spec_key, k in keys:
+            s = self._unit_sample(sid, mode, spec_key, k)
+            if s is not None:
+                samples.append(s)
+        self.recipe_cache[h] = samples
+        return samples
+
+    # ---------- evaluation ----------
+    def run_trial_eval(self, recipe, hpo, tag, source):
+        h, canon = _recipe_key(recipe)
+        samples = self.build_samples(recipe)
+        if not samples:
+            raise RuntimeError("recipe yields zero training samples (no target scenes)")
+        outs = []
+        for seed in SEEDS:
+            o = _train_seed_diag_v4(hpo, samples, self.val_all, self.val_clean,
+                                    self.val_all_loc, self.val_clean_loc, self.device, seed)
+            with (self.logs_dir / f"{tag}_seed{seed}.csv").open("w", newline="", encoding="utf-8-sig") as f:
+                wr = csv.DictWriter(f, fieldnames=["epoch", "train_loss", "clean_val_loss", "clean_loc_err_cm"])
+                wr.writeheader(); wr.writerows(o["log"])
+            o.pop("log", None)
+            outs.append(o)
+        loc_vals = [o["clean_loc_err_cm"] for o in outs]
+        clean_vals = [o["clean_val_loss"] for o in outs]
+        mixed_vals = [o["mixed_val_loss"] for o in outs]
+        mode_avg = {m: float(np.mean([o["mode_val_loss"][m] for o in outs])) for m in ["clean", "mild", "severe"]}
+        mode_loc = {m: float(np.mean([o["mode_loc_err_cm"][m] for o in outs if o["mode_loc_err_cm"].get(m) is not None]))
+                    for m in ["clean", "mild", "severe"]}
+        comp_clean = _avg_dict_list([o["components_clean"] for o in outs])
+        comp_mixed = _avg_dict_list([o["components_mixed"] for o in outs])
+        wall_avg = {mat: float(np.mean([o["group_wall_material"][mat] for o in outs]))
+                    for mat in outs[0]["group_wall_material"]}
+        nt_avg = {k: float(np.mean([o["group_n_targets"][k] for o in outs]))
+                  for k in outs[0]["group_n_targets"]}
+        wall_loc = {mat: float(np.mean([o["group_wall_material_loc_err_cm"][mat] for o in outs if o["group_wall_material_loc_err_cm"].get(mat) is not None]))
+                    for mat in outs[0]["group_wall_material_loc_err_cm"]}
+        nt_loc = {k: float(np.mean([o["group_n_targets_loc_err_cm"][k] for o in outs if o["group_n_targets_loc_err_cm"].get(k) is not None]))
+                  for k in outs[0]["group_n_targets_loc_err_cm"]}
+        per_scene = {sid: float(np.mean([o["per_scene_clean_val_loss"][sid] for o in outs]))
+                     for sid in outs[0]["per_scene_clean_val_loss"]}
+        per_scene_loc = {sid: float(np.mean([o["per_scene_clean_loc_err_cm"][sid] for o in outs]))
+                         for sid in outs[0]["per_scene_clean_loc_err_cm"]}
+        train_best = float(np.mean([o["train_loss_best"] for o in outs]))
+        res = {
+            "recipe_hash": h, "recipe": json.loads(json.dumps(recipe)), "source": source,
+            "clean_loc_err_cm_mean": float(np.mean(loc_vals)),
+            "clean_loc_err_cm_std": float(np.std(loc_vals, ddof=1)),
+            "clean_loc_seed1": loc_vals[0], "clean_loc_seed2": loc_vals[1],
+            "clean_val_loss_mean": float(np.mean(clean_vals)),
+            "clean_val_loss_std": float(np.std(clean_vals, ddof=1)),
+            "clean_seed1": clean_vals[0], "clean_seed2": clean_vals[1],
+            "mixed_val_loss_mean": float(np.mean(mixed_vals)),
+            "train_loss_mean": train_best,
+            "train_val_gap": float(train_best - np.mean(clean_vals)),
+            "best_epoch_seed1": outs[0]["best_epoch"], "best_epoch_seed2": outs[1]["best_epoch"],
+            "mode_val_loss": mode_avg, "mode_loc_err_cm": mode_loc,
+            "components_clean": comp_clean, "components_mixed": comp_mixed,
+            "group_wall_material": wall_avg, "group_wall_material_loc_err_cm": wall_loc,
+            "group_n_targets": nt_avg, "group_n_targets_loc_err_cm": nt_loc,
+            "per_scene_clean_val_loss": per_scene, "per_scene_clean_loc_err_cm": per_scene_loc,
+            "n_samples": len(samples), "elapsed_s": float(sum([o["elapsed_s"] for o in outs])),
+            "seed_elapsed_s": [outs[0]["elapsed_s"], outs[1]["elapsed_s"]],
+            "model_states": [o["model"].state_dict() for o in outs],
+        }
+        for o in outs:
+            del o["model"]
+        return res
+
+    # ---------- simulation ----------
+    def simulate_scene(self, sid):
+        if self.sim_used >= self.max_sim:
+            return {"ok": False, "error": "max_simulate reached"}
+        if sid not in [c["scene_id"] for c in self.sim_candidates]:
+            return {"ok": False, "error": f"scene {sid} not in sim_candidates"}
+        if self.time_left() < 900:
+            return {"ok": False, "error": f"wall-clock budget left {self.time_left():.0f}s < 900s; refuse SIMULATE_SCENE"}
+        self.sim_used += 1
+        self.sim_logs.mkdir(exist_ok=True)
+        t0 = time.perf_counter()
+        logf = self.sim_logs / f"{sid}_simulate.log"
+        with logf.open("w", encoding="utf-8") as lf:
+            try:
+                cmd = [sys.executable, str(PROJECT_ROOT / "scripts" / "run_sims.py"), "--data-dir", str(VF),
+                       "--scenes", sid, "--workers", "1", "--omp-threads", "2", "--skip-existing", "--no-keep-h5"]
+                lf.write("CMD: " + " ".join(cmd) + "\n"); lf.flush()
+                p = subprocess.run(cmd, cwd=str(PROJECT_ROOT), stdout=lf, stderr=subprocess.STDOUT, timeout=720)
+                lf.write(f"\nrun_sims returncode={p.returncode}\n"); lf.flush()
+                if p.returncode != 0:
+                    return {"ok": False, "error": f"run_sims failed rc={p.returncode}", "scene_id": sid,
+                            "elapsed_s": round(time.perf_counter() - t0, 1), "log": str(logf)}
+                for script in ["relabel.py", "check_dataset.py"]:
+                    cmd2 = [sys.executable, str(PROJECT_ROOT / "scripts" / script), "--data-dir", str(VF), "--scenes", sid]
+                    lf.write("\nCMD: " + " ".join(cmd2) + "\n"); lf.flush()
+                    p2 = subprocess.run(cmd2, cwd=str(PROJECT_ROOT), stdout=lf, stderr=subprocess.STDOUT, timeout=120)
+                    lf.write(f"{script} returncode={p2.returncode}\n"); lf.flush()
+                    if p2.returncode != 0:
+                        return {"ok": False, "error": f"{script} failed rc={p2.returncode}", "scene_id": sid,
+                                "elapsed_s": round(time.perf_counter() - t0, 1), "log": str(logf)}
+            except subprocess.TimeoutExpired:
+                return {"ok": False, "error": "simulation timeout (>720s)", "scene_id": sid,
+                        "elapsed_s": round(time.perf_counter() - t0, 1), "log": str(logf)}
+            except Exception as e:
+                return {"ok": False, "error": f"{type(e).__name__}: {e}", "scene_id": sid,
+                        "elapsed_s": round(time.perf_counter() - t0, 1), "log": str(logf)}
+        if not (VF / sid / "scene.npy").exists() or not (VF / sid / "meta.json").exists():
+            return {"ok": False, "error": "scene files missing after simulation", "scene_id": sid,
+                    "elapsed_s": round(time.perf_counter() - t0, 1), "log": str(logf)}
+        # verify meta
+        m = json.loads((VF / sid / "meta.json").read_text(encoding="utf-8"))
+        if m.get("split") != "train" or len(m.get("targets", [])) != 1:
+            return {"ok": False, "error": f"unexpected simulated meta split/targets", "scene_id": sid,
+                    "elapsed_s": round(time.perf_counter() - t0, 1), "log": str(logf)}
+        if sid not in self.pool:
+            self.pool.append(sid)
+            self.pool_meta[sid] = self._scene_meta_quick(sid)
+        return {"ok": True, "scene_id": sid, "shape": m["data"]["shape"], "split": m["split"],
+                "n_targets": len(m["targets"]), "elapsed_s": round(time.perf_counter() - t0, 1),
+                "log": str(logf), "added_to_pool": True}
+
+    # ---------- actions ----------
+    def _action_result(self, action, args, ok, payload=None, error=None):
+        rec = {"action_id": self.actions_used, "action": action, "args": args, "ok": bool(ok),
+               "error": error, "elapsed_s": round(self.elapsed(), 1), "payload": payload or {}}
+        return rec
+
+    def execute(self, action, args, count_action=True):
+        if count_action:
+            self.actions_used += 1
+        setup_actions = ("SELECT_DATA", "AUGMENT", "SET_HPO")
+        try:
+            if action == "SELECT_DATA":
+                res = self._do_select_data(args)
+            elif action == "AUGMENT":
+                res = self._do_augment(args)
+            elif action == "SET_HPO":
+                res = self._do_set_hpo(args)
+            elif action == "TRAIN_EVAL":
+                res = self._do_train_eval(args)
+            elif action == "DIAGNOSE":
+                res = self._do_diagnose(args)
+            elif action == "SIMULATE_SCENE":
+                res = self._do_simulate(args)
+            elif action == "STOP":
+                self.stop_reason = "llm_stop"
+                res = self._action_result(action, args, True, {"stop": True, "reason": args.get("reason", "")})
+            else:
+                res = self._action_result(action, args, False, error=f"unknown action {action}")
+            if res.get("ok"):
+                if action in setup_actions:
+                    self.setup_streak += 1
+                    res.setdefault("payload", {})["next"] = "setup only; call TRAIN_EVAL to evaluate this recipe + HPO"
+                    res["payload"]["setup_streak"] = self.setup_streak
+                elif action == "TRAIN_EVAL":
+                    self.setup_streak = 0
+            return res
+        except Exception as e:
+            return self._action_result(action, args, False, error=f"{type(e).__name__}: {e}")
+
+    def _do_select_data(self, args):
+        if self.time_left() < 300:
+            return self._action_result("SELECT_DATA", args, False, error="wall-clock budget low")
+        ids = None
+        if "scene_ids" in args and isinstance(args["scene_ids"], list):
+            ids = [str(s) for s in args["scene_ids"]]
+            bad = [s for s in ids if s not in self.pool]
+            forb = [s for s in ids if s in self.val_forbidden]
+            if bad:
+                return self._action_result("SELECT_DATA", args, False, error=f"unknown scene_ids {bad[:5]}")
+            if forb:
+                return self._action_result("SELECT_DATA", args, False, error=f"val scenes forbidden: {forb}")
+        elif "scene_filter" in args and isinstance(args["scene_filter"], dict):
+            f = args["scene_filter"]; ids = []
+            for s in self.pool:
+                m = self.pool_meta.get(s)
+                if not m:
+                    continue
+                if "wall_material" in f and m["wall_material"] != f["wall_material"]:
+                    continue
+                if "wall_thickness_m" in f:
+                    try:
+                        if abs(float(m["wall_thickness_m"]) - float(f["wall_thickness_m"])) > 0.01:
+                            continue
+                    except Exception:
+                        continue
+                if "n_targets" in f and int(m["n_targets"]) != int(f["n_targets"]):
+                    continue
+                ids.append(s)
+            try:
+                ms = int(f.get("max_scenes", len(ids)))
+                ids = ids[:max(1, ms)]
+            except Exception:
+                pass
+        else:
+            return self._action_result("SELECT_DATA", args, False, error="need scene_filter or scene_ids")
+        if not ids:
+            return self._action_result("SELECT_DATA", args, False, error="selection empty")
+        if any(s in self.val_forbidden for s in ids):
+            return self._action_result("SELECT_DATA", args, False, error="val scenes forbidden")
+        new_recipe = self._normalize_recipe({**self.recipe, "scene_ids": ids})
+        old_keys = set(self._unit_keys_for_recipe(self.recipe))
+        new_keys = set(self._unit_keys_for_recipe(new_recipe))
+        new_units = len(new_keys - old_keys)
+        if new_units > 96:
+            return self._action_result("SELECT_DATA", args, False,
+                                       error=f"new samples {new_units} > 96 limit; select fewer scenes or lower mode counts")
+        if len(set(self.unit_cache) | new_keys) > 384:
+            return self._action_result("SELECT_DATA", args, False, error="total sample cache would exceed 384")
+        # at least one target scene
+        if not any(self._get_entry(s)["targets"] for s in ids):
+            return self._action_result("SELECT_DATA", args, False, error="selected scenes contain no targets")
+        self.recipe = new_recipe
+        h, _ = _recipe_key(self.recipe)
+        return self._action_result("SELECT_DATA", args, True, {
+            "recipe_hash": h, "n_scenes": len(ids), "scenes": ids,
+            "new_samples": new_units, "total_cached_units": len(set(self.unit_cache) | new_keys),
+            "message": "data selection updated (cache built lazily on next TRAIN_EVAL)"})
+
+    def _do_augment(self, args):
+        if self.time_left() < 300:
+            return self._action_result("AUGMENT", args, False, error="wall-clock budget low")
+        mm = dict(self.recipe["mode_mix"])
+        if "mode_mix" in args and isinstance(args["mode_mix"], dict):
+            for k in ["clean", "mild", "severe"]:
+                if k in args["mode_mix"]:
+                    try:
+                        mm[k] = int(args["mode_mix"][k])
+                    except Exception:
+                        return self._action_result("AUGMENT", args, False, error=f"bad mode_mix {k}")
+        custom = args.get("custom", self.recipe["custom"])
+        custom = _fallback_custom_validate(custom)
+        if custom is None:
+            return self._action_result("AUGMENT", args, False, error="invalid custom perturbation list")
+        new_recipe = self._normalize_recipe({**self.recipe, "mode_mix": mm, "custom": custom})
+        old_keys = set(self._unit_keys_for_recipe(self.recipe))
+        new_keys = set(self._unit_keys_for_recipe(new_recipe))
+        new_units = len(new_keys - old_keys)
+        if new_units > 96:
+            return self._action_result("AUGMENT", args, False,
+                                       error=f"new samples {new_units} > 96 limit; reduce counts/custom")
+        if len(set(self.unit_cache) | new_keys) > 384:
+            return self._action_result("AUGMENT", args, False, error="total sample cache would exceed 384")
+        if not new_keys:
+            return self._action_result("AUGMENT", args, False, error="recipe yields zero samples")
+        self.recipe = new_recipe
+        h, _ = _recipe_key(self.recipe)
+        return self._action_result("AUGMENT", args, True, {
+            "recipe_hash": h, "mode_mix": self.recipe["mode_mix"], "custom": self.recipe["custom"],
+            "new_samples": new_units, "total_samples_in_recipe": len(new_keys),
+            "total_cached_units": len(set(self.unit_cache) | new_keys)})
+
+    def _do_set_hpo(self, args):
+        cfg = _sanitize_hpo(args.get("config"))
+        if cfg is None:
+            return self._action_result("SET_HPO", args, False, error="invalid HPO config")
+        h, _ = _recipe_key(self.recipe)
+        key = _cfg_key(cfg)
+        if cfg == self.hpo:
+            return self._action_result("SET_HPO", args, False,
+                                       error="重复配置：与当前 HPO 相同，请换新 HPO 或改用数据动作 SELECT_DATA/AUGMENT/SIMULATE_SCENE")
+        if (h, key) in self.seen_set_hpos or (h, key) in self.tried_combos:
+            return self._action_result("SET_HPO", args, False,
+                                       error="重复配置：该数据配方+HPO 已设置/评估过，请换新 HPO 或改用数据动作 SELECT_DATA/AUGMENT/SIMULATE_SCENE")
+        self.hpo = cfg
+        self.seen_set_hpos.add((h, key))
+        return self._action_result("SET_HPO", args, True, {"hpo": cfg,
+                                   "data_hash": h, "note": "config set; call TRAIN_EVAL to evaluate"})
+
+    def _do_train_eval(self, args):
+        if self.trials_used >= self.max_trials:
+            return self._action_result("TRAIN_EVAL", args, False, error="max_train_trials reached")
+        if self.time_left() < 300:
+            return self._action_result("TRAIN_EVAL", args, False, error=f"wall-clock time left {self.time_left():.0f}s too low")
+        h, _ = _recipe_key(self.recipe)
+        ck = _cfg_key(self.hpo)
+        if (h, ck) in self.tried_combos:
+            return self._action_result("TRAIN_EVAL", args, False,
+                                       error="重复配置：(数据配方+HPO) 组合已评估过；请换新 HPO 或改用数据动作 SELECT_DATA/AUGMENT/SIMULATE_SCENE")
+        new_keys = set(self._unit_keys_for_recipe(self.recipe)) - set(self.unit_cache)
+        if len(new_keys) > 96:
+            return self._action_result("TRAIN_EVAL", args, False,
+                                       error=f"trial needs {len(new_keys)} new samples (>96); adjust recipe first")
+        if len(set(self.unit_cache) | new_keys) > 384:
+            return self._action_result("TRAIN_EVAL", args, False, error="sample cache >384; adjust recipe")
+        self.trials_used += 1
+        trial_id = self.trials_used
+        res = self.run_trial_eval(self.recipe, self.hpo, tag=f"trial_{trial_id:02d}", source="llm")
+        res.pop("model_states", None)
+        res["trial"] = trial_id; res["hpo"] = dict(self.hpo); res["source"] = "llm"
+        res["wall_elapsed_s"] = round(self.elapsed(), 1)
+        is_best = self.best is None or res["clean_loc_err_cm_mean"] < self.best["clean_loc_err_cm_mean"] - 1e-12
+        res["keep"] = bool(is_best)
+        if is_best:
+            self.best = res; self.no_improve = 0
+        else:
+            self.no_improve += 1
+        self.tried_combos.add((h, ck))
+        self.seen_set_hpos.add((h, ck))
+        self.recipes_seen[h] = {"recipe": json.loads(json.dumps(self.recipe)), "trial": trial_id,
+                                "clean_loc_err_cm_mean": res["clean_loc_err_cm_mean"],
+                                "clean_val_loss_mean": res["clean_val_loss_mean"]}
+        self.trials.append(res); self.last_trial = res; self.last_diag = None; self.last_diag_trial_id = None
+        self.memory.append({"trial": trial_id, "data_hash": h, "n_scenes": len(self.recipe["scene_ids"]),
+                            "mode_mix": self.recipe["mode_mix"], "custom": self.recipe["custom"],
+                            "hpo": dict(self.hpo),
+                            "clean_loc_err_cm": res["clean_loc_err_cm_mean"],
+                            "clean_loc_std": res["clean_loc_err_cm_std"],
+                            "clean_val_loss": res["clean_val_loss_mean"],
+                            "mixed_val_loss": res["mixed_val_loss_mean"],
+                            "keep": res["keep"]})
+        payload = {k: v for k, v in res.items() if k not in ("recipe",)}
+        payload["recipe_hash"] = h
+        payload["mode_loc_err_cm"] = res["mode_loc_err_cm"]
+        payload["group_wall_material_loc_err_cm"] = res["group_wall_material_loc_err_cm"]
+        payload["group_n_targets_loc_err_cm"] = res["group_n_targets_loc_err_cm"]
+        payload["per_scene_clean_loc_err_cm"] = res["per_scene_clean_loc_err_cm"]
+        return self._action_result("TRAIN_EVAL", args, True, payload)
+
+    def _do_diagnose(self, args):
+        if self.last_trial is None:
+            return self._action_result("DIAGNOSE", args, False, error="no TRAIN_EVAL yet")
+        t = self.last_trial
+        if self.last_diag_trial_id == t["trial"]:
+            return self._action_result("DIAGNOSE", args, False,
+                                       error="already diagnosed this trial; choose SELECT_DATA/AUGMENT/SET_HPO/TRAIN_EVAL/SIMULATE_SCENE/STOP")
+        payload = {
+            "trial": t["trial"],
+            "primary_metric": "clean_loc_err_cm (mean of 2 seeds, lower is better)",
+            "clean_loc_err_cm_mean": t["clean_loc_err_cm_mean"],
+            "clean_loc_err_cm_std": t["clean_loc_err_cm_std"],
+            "clean_val_loss_mean": t["clean_val_loss_mean"],
+            "clean_val_loss_std": t["clean_val_loss_std"],
+            "mixed_val_loss_mean": t["mixed_val_loss_mean"],
+            "train_loss_mean": t["train_loss_mean"], "train_val_gap": t["train_val_gap"],
+            "best_epoch": [t["best_epoch_seed1"], t["best_epoch_seed2"]],
+            "components_clean": t["components_clean"], "components_mixed": t["components_mixed"],
+            "mode_val_loss": t["mode_val_loss"], "mode_loc_err_cm": t["mode_loc_err_cm"],
+            "group_wall_material_loc_err_cm": t["group_wall_material_loc_err_cm"],
+            "group_n_targets_loc_err_cm": t["group_n_targets_loc_err_cm"],
+            "group_wall_material_val_loss": t["group_wall_material"],
+            "group_n_targets_val_loss": t["group_n_targets"],
+            "per_scene_clean_loc_err_cm": t["per_scene_clean_loc_err_cm"],
+            "per_scene_clean_val_loss": t["per_scene_clean_val_loss"],
+            "config_history": [{"trial": x["trial"], "hpo": x["hpo"], "data_hash": x["recipe_hash"],
+                                "clean_loc_err_cm_mean": x["clean_loc_err_cm_mean"], "keep": x["keep"]}
+                               for x in self.trials],
+            "data_recipe_summary": {"hash": t["recipe_hash"], "n_scenes": len(t["recipe"]["scene_ids"]),
+                                    "mode_mix": t["recipe"]["mode_mix"], "custom": t["recipe"]["custom"],
+                                    "n_samples": t["n_samples"]},
+            "interpretation_hint": "Primary=localization error cm (lower better). Check mode/wall/target/per-scene loc errors and train-val gap to decide data selection / augmentation / HPO.",
+        }
+        self.last_diag = payload
+        self.last_diag_trial_id = t["trial"]
+        payload["already_diagnosed_current_trial"] = True
+        payload["next_hint"] = "Diagnosis returned; change data/HPO or run next TRAIN_EVAL (do not call DIAGNOSE again for this trial)."
+        return self._action_result("DIAGNOSE", args, True, payload)
+
+    def _do_simulate(self, args):
+        sid = str(args.get("scene_id", ""))
+        res = self.simulate_scene(sid)
+        if res.get("ok"):
+            payload = {"scene_id": sid, "elapsed_s": res["elapsed_s"], "shape": res["shape"],
+                       "n_targets": res["n_targets"], "added_to_pool": True,
+                       "note": "select with SELECT_DATA scene_ids:[...] to use it in training"}
+            return self._action_result("SIMULATE_SCENE", args, True, payload)
+        return self._action_result("SIMULATE_SCENE", args, False, error=res.get("error"), payload=res)
+
+    # ---------- state for LLM ----------
+    def state(self):
+        pool_summary = {}
+        for s in self.pool:
+            m = self.pool_meta.get(s, {}) or {}
+            key = f"{m.get('wall_material')}|{m.get('wall_thickness_m')}|n{m.get('n_targets')}"
+            pool_summary[key] = pool_summary.get(key, 0) + 1
+        rh, _ = _recipe_key(self.recipe)
+        default_hash, _ = _recipe_key(self.default_recipe)
+        sim_ids = {c["scene_id"] for c in self.sim_candidates}
+        n_samples_recipe = len(self._unit_keys_for_recipe(self.recipe))
+        data_is_default = (rh == default_hash)
+        prompt_state = {
+            "policy": "llm",
+            "elapsed_s": round(self.elapsed(), 1), "time_left_s": round(self.time_left(), 1),
+            "budgets": {"actions_left": self.max_actions - self.actions_used,
+                        "trials_left": self.max_trials - self.trials_used,
+                        "simulate_left": self.max_sim - self.sim_used},
+            "objective": "MINIMIZE clean_loc_err_cm = mean localization error (cm) on 6 clean val samples, "
+                         "mean over seeds [20261229, 20261230]; clean_val_loss is auxiliary only",
+            "baseline": {"clean_loc_err_cm_mean": round(self.baseline["clean_loc_err_cm_mean"], 4),
+                         "clean_loc_err_cm_std": round(self.baseline["clean_loc_err_cm_std"], 4),
+                         "clean_val_loss_mean": round(self.baseline["clean_val_loss_mean"], 6),
+                         "mixed_val_loss_mean": round(self.baseline["mixed_val_loss_mean"], 6),
+                         "hpo": BASELINE_HPO,
+                         "data": "default recipe: 48 train scenes (32 target + 16 empty), 192 samples, mode_mix 2/2/2, no custom"},
+            "data_is_default": data_is_default,
+            "current_recipe": {"hash": rh, "n_scenes": len(self.recipe["scene_ids"]),
+                               "n_samples": n_samples_recipe, "mode_mix": self.recipe["mode_mix"],
+                               "custom": self.recipe["custom"],
+                               "contains_simulated_scene": any(s in sim_ids for s in self.recipe["scene_ids"])},
+            "current_hpo": self.hpo,
+            "search_space": SPACE,
+            "pool_size": len(self.pool), "pool_summary": pool_summary,
+            "sim_candidates": self.sim_candidates,
+            "memory": self.memory[-8:],
+            "tried_combos": [{"data_hash": h, "hpo": json.loads(c)} for h, c in list(self.tried_combos)[-12:]],
+            "best": ({"trial": self.best["trial"], "data_hash": self.best["recipe_hash"],
+                      "hpo": self.best["hpo"],
+                      "clean_loc_err_cm_mean": round(self.best["clean_loc_err_cm_mean"], 4),
+                      "clean_loc_err_cm_std": round(self.best["clean_loc_err_cm_std"], 4),
+                      "clean_val_loss_mean": round(self.best["clean_val_loss_mean"], 6)} if self.best else None),
+            "last_trial": ({k: self.last_trial[k] for k in [
+                "trial", "clean_loc_err_cm_mean", "clean_loc_err_cm_std", "clean_val_loss_mean",
+                "mixed_val_loss_mean", "material_placeholder"] if k in self.last_trial} if self.last_trial else None),
+            "last_action_result": self.last_action_info,
+            "diagnosed_current_trial": (self.last_diag_trial_id is not None and self.last_trial is not None
+                                        and self.last_diag_trial_id == self.last_trial["trial"]),
+            "last_diagnosis": self.last_diag,
+            "action_stats": {"counts": self.action_counts, "duplicate_rejections": self.duplicate_rejections,
+                             "retries": self.retry_count, "fallbacks": self.fallback_count,
+                             "data_actions_used": self.data_action_used},
+            "soft_guidance": "The default data recipe (48 scenes / 192 samples) is baseline data. "
+                             "Changing only HPO rarely gives a large improvement. You are strongly encouraged to try "
+                             "at least ONE data action (SELECT_DATA / AUGMENT / SIMULATE_SCENE) before TRAIN_EVAL.",
+            "action_examples": {
+                "SELECT_DATA": {"action": "SELECT_DATA", "scene_filter": {"wall_material": "concrete", "max_scenes": 12}, "reason": "..."},
+                "SELECT_DATA_scene_ids": {"action": "SELECT_DATA", "scene_ids": ["scene_0001", "scene_0005"], "reason": "..."},
+                "AUGMENT": {"action": "AUGMENT", "mode_mix": {"clean": 2, "mild": 2, "severe": 2},
+                            "custom": [{"noise_snr_db": 20, "jitter_ps": 50, "gain_jitter": 0.05, "dropout": 0.05, "count": 2}],
+                            "reason": "..."},
+                "SIMULATE_SCENE": {"action": "SIMULATE_SCENE", "scene_id": (self.sim_candidates[0]["scene_id"] if self.sim_candidates else "scene_0002"), "reason": "..."},
+                "SET_HPO": {"action": "SET_HPO", "config": {"lr": 0.003, "d_model": 48, "n_layers": 2, "n_heads": 4, "d_ff": 256, "dropout": 0.1, "loss_w": 0.02, "epochs": 30}, "reason": "..."},
+                "TRAIN_EVAL": {"action": "TRAIN_EVAL", "reason": "..."},
+                "DIAGNOSE": {"action": "DIAGNOSE", "reason": "..."},
+                "STOP": {"action": "STOP", "reason": "..."},
+            },
+            "rules": [
+                "Return ONLY one strict action JSON with top-level fields, e.g. {\"action\":\"SET_HPO\",\"config\":{...},\"reason\":\"...\"}.",
+                "TRAIN_EVAL is the only action that trains and returns clean_loc_err_cm; SET_HPO/SELECT_DATA/AUGMENT only configure.",
+                "Do NOT repeat an HPO/data combo already set or evaluated; do NOT set the current HPO again (duplicate SET_HPO is rejected without consuming an action; retry up to 2 times).",
+                "Call DIAGNOSE at most once per trial; use its per-mode/wall/target/per-scene localization error info to choose data selection/augmentation/HPO.",
+                "Prefer trying a data action (SELECT_DATA or AUGMENT or SIMULATE_SCENE) at least once, especially if data_is_default=true or trials show high error / overfitting.",
+                "Never mention or assume test_v1/v3/OOD data.",
+            ],
+        }
+        if self.last_trial:
+            prompt_state["last_trial"] = {
+                "trial": self.last_trial["trial"],
+                "clean_loc_err_cm_mean": round(self.last_trial["clean_loc_err_cm_mean"], 4),
+                "clean_loc_err_cm_std": round(self.last_trial["clean_loc_err_cm_std"], 4),
+                "clean_val_loss_mean": round(self.last_trial["clean_val_loss_mean"], 6),
+                "mixed_val_loss_mean": round(self.last_trial["mixed_val_loss_mean"], 6),
+                "train_val_gap": round(self.last_trial["train_val_gap"], 6),
+                "mode_loc_err_cm": self.last_trial["mode_loc_err_cm"],
+                "group_wall_material_loc_err_cm": self.last_trial["group_wall_material_loc_err_cm"],
+                "group_n_targets_loc_err_cm": self.last_trial["group_n_targets_loc_err_cm"],
+                "per_scene_clean_loc_err_cm": self.last_trial["per_scene_clean_loc_err_cm"],
+                "n_samples": self.last_trial["n_samples"], "keep": self.last_trial["keep"],
+            }
+        return prompt_state
+
+    def _call_llm(self, state):
+        prompt = "Current Agent state (JSON):\n" + json.dumps(state, ensure_ascii=False) + "\n\nReturn one action JSON."
+        payload = {"model": self.model_name,
+                   "messages": [{"role": "system", "content": SYSTEM_PROMPT},
+                                {"role": "user", "content": prompt}],
+                   "temperature": 0.0, "max_tokens": 500}
+        root = self.base_url.replace("/anthropic", "").rstrip("/")
+        t0 = time.perf_counter()
+        r = requests.post(root + "/chat/completions",
+                          headers={"Authorization": "Bearer " + self.key, "Content-Type": "application/json"},
+                          json=payload, timeout=90)
+        elapsed = time.perf_counter() - t0
+        r.raise_for_status()
+        data = r.json()
+        return data["choices"][0]["message"]["content"], elapsed, data.get("model"), prompt, data.get("usage")
+
+    def fallback_action(self):
+        """Legal effective fallback: prefer untried data action, then new HPO, then TRAIN_EVAL."""
+        h, _ = _recipe_key(self.recipe)
+        last = self.last_action_name if hasattr(self, "last_action_name") else None
+        current_combo = (h, _cfg_key(self.hpo))
+        # 1) encourage at least one data action when still on default data
+        if not self.data_action_used:
+            return {"action": "AUGMENT",
+                    "mode_mix": dict(self.recipe["mode_mix"]),
+                    "custom": [{"noise_snr_db": 20, "jitter_ps": 50, "gain_jitter": 0.05, "dropout": 0.05, "count": 2}],
+                    "reason": "fallback: prioritize untried data action AUGMENT (custom physical perturbation)"}
+        # 2) if a data/HPO setup was just done and current combo untried -> train
+        if last in ("SET_HPO", "SELECT_DATA", "AUGMENT", "SIMULATE_SCENE") and current_combo not in self.tried_combos:
+            return {"action": "TRAIN_EVAL", "reason": "fallback: evaluate current recipe + HPO"}
+        # 3) try untried HPO configs
+        seq = [{"lr": 3e-3, "d_model": 32, "n_layers": 2, "n_heads": 4, "d_ff": 128, "dropout": 0.0, "loss_w": 0.02, "epochs": 30},
+               {"lr": 3e-3, "d_model": 48, "n_layers": 2, "n_heads": 4, "d_ff": 256, "dropout": 0.0, "loss_w": 0.02, "epochs": 30},
+               {"lr": 3e-3, "d_model": 32, "n_layers": 2, "n_heads": 4, "d_ff": 128, "dropout": 0.1, "loss_w": 0.02, "epochs": 20}]
+        for cfg in seq:
+            ck = _cfg_key(cfg)
+            if cfg != self.hpo and (h, ck) not in self.seen_set_hpos and (h, ck) not in self.tried_combos:
+                return {"action": "SET_HPO", "config": cfg, "reason": "fallback: try untried HPO"}
+        # 4) evaluate current untried combo
+        if current_combo not in self.tried_combos:
+            return {"action": "TRAIN_EVAL", "reason": "fallback: evaluate current recipe + HPO"}
+        # 5) another data action: SELECT_DATA subset (cached units only, new=0)
+        if last != "SELECT_DATA":
+            return {"action": "SELECT_DATA", "scene_filter": {"wall_material": "concrete", "max_scenes": 24},
+                    "reason": "fallback: try data selection subset"}
+        return {"action": "STOP", "reason": "fallback: no untried action/config"}
+
+    def _validate_and_prepare(self, obj):
+        """Return (action, args, reason, error). Validates JSON action and duplicate SET_HPO."""
+        if not isinstance(obj, dict):
+            return None, None, "", "JSON root is not object"
+        action = str(obj.get("action", "")).strip()
+        if action not in ("SELECT_DATA", "AUGMENT", "SET_HPO", "TRAIN_EVAL", "DIAGNOSE", "SIMULATE_SCENE", "STOP"):
+            return None, None, "", f"invalid action {action!r}"
+        if isinstance(obj.get("args"), dict):
+            args = dict(obj["args"])
+            for k, v in obj.items():
+                if k not in ("action", "reason", "source", "args"):
+                    args.setdefault(k, v)
+        else:
+            args = {k: v for k, v in obj.items() if k not in ("action", "reason", "source")}
+        reason = str(obj.get("reason", ""))
+        if action == "SET_HPO":
+            cfg = _sanitize_hpo(args.get("config"))
+            if cfg is None:
+                return None, None, reason, "invalid HPO config"
+            h, _ = _recipe_key(self.recipe)
+            ck = _cfg_key(cfg)
+            if cfg == self.hpo:
+                self.duplicate_rejections += 1
+                return None, None, reason, "重复配置：与当前 HPO 相同，请换新 HPO 或改用数据动作 SELECT_DATA/AUGMENT/SIMULATE_SCENE"
+            if (h, ck) in self.seen_set_hpos or (h, ck) in self.tried_combos:
+                self.duplicate_rejections += 1
+                return None, None, reason, "重复配置：该数据配方+HPO 已设置/评估过，请换新 HPO 或改用数据动作 SELECT_DATA/AUGMENT/SIMULATE_SCENE"
+            args["config"] = cfg
+        return action, args, reason, None
+
+    def run(self):
+        actions_log = []
+        while True:
+            if self.actions_used >= self.max_actions:
+                self.stop_reason = "max_actions"; break
+            if self.trials_used >= self.max_trials:
+                self.stop_reason = "max_trials"; break
+            if self.elapsed() > WALL_BUDGET_S - 240:
+                self.stop_reason = "wall_clock_guard"; break
+            if self.no_improve >= 2 and self.trials:
+                self.stop_reason = "two_trials_no_improvement"; break
+            state = self.state()
+            attempts = []
+            final_res = None; final_action = None; final_args = None; final_reason = ""
+            prompt_first = None; returned_model = None; usage_last = None
+            fallback_used = False; source = "llm"
+            # up to 3 LLM attempts (original + 2 retries); duplicate/invalid attempts do NOT consume action
+            for attempt in range(1, 4):
+                if not self.llm_available:
+                    break
+                raw = None; err = None; prompt = None; llm_elapsed = 0.0; returned = None; usage = None
+                obj = None
+                try:
+                    raw, llm_elapsed, returned, prompt, usage = self._call_llm(state)
+                    self.llm_calls += 1
+                    if prompt_first is None:
+                        prompt_first = prompt; returned_model = returned
+                    usage_last = usage
+                    obj = _extract_json(raw)
+                except Exception as e:
+                    self.llm_errors += 1
+                    err = f"LLM call/parse error: {type(e).__name__}: {e}"
+                    attempts.append({"attempt": attempt, "response": raw, "action": None, "error": err})
+                    if attempt < 3:
+                        self.retry_count += 1
+                    continue
+                action, args, reason, verr = self._validate_and_prepare(obj)
+                if verr is not None:
+                    err = verr
+                    attempts.append({"attempt": attempt, "response": raw, "action": str(obj.get("action", "")) if isinstance(obj, dict) else None,
+                                     "args": {k: v for k, v in obj.items() if k not in ("action", "reason", "source")} if isinstance(obj, dict) else None,
+                                     "error": err})
+                    if attempt < 3:
+                        self.retry_count += 1
+                    continue
+                # execute without counting yet; only valid effective action counts
+                res = self.execute(action, args, count_action=False)
+                attempts.append({"attempt": attempt, "response": raw, "action": action,
+                                 "args": {k: v for k, v in args.items() if k != "config"} if action != "SET_HPO" else {"config": args.get("config")},
+                                 "error": res.get("error")})
+                if res.get("ok"):
+                    final_res = res; final_action = action; final_args = args; final_reason = reason
+                    break
+                # tool rejected (e.g. duplicate TRAIN_EVAL / invalid filter / sim not allowed): retry
+                if attempt < 3:
+                    self.retry_count += 1
+            if final_res is None:
+                # after 3 LLM failures or no LLM key: fallback consumes this step
+                fb = self.fallback_action()
+                fb_action = fb["action"]
+                fb_args = {k: v for k, v in fb.items() if k not in ("action", "reason", "source")}
+                if fb_action == "STOP":
+                    rec = {"type": "action", "action_id": self.actions_used + 1, "action": "STOP",
+                           "args": {}, "ok": False, "error": "fallback_stop: " + str(fb.get("reason", "")),
+                           "elapsed_s": round(self.elapsed(), 1), "payload": {}, "source": "fallback",
+                           "reason": fb.get("reason", ""), "attempts": attempts, "fallback_used": True,
+                           "llm_prompt": prompt_first, "llm_model_returned": returned_model, "usage": usage_last}
+                    actions_log.append(rec)
+                    with (self.out_dir / "actions.jsonl").open("a", encoding="utf-8") as f:
+                        f.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
+                    self.stop_reason = "fallback_stop"; break
+                res = self.execute(fb_action, fb_args, count_action=True)
+                final_res = res; final_action = fb_action; final_args = fb_args
+                final_reason = fb.get("reason", "fallback after 3 invalid/duplicate attempts")
+                fallback_used = True; source = "fallback"
+                self.fallback_count += 1
+            else:
+                # valid effective action: consume one action
+                self.actions_used += 1
+            # stats
+            if final_action in ("SELECT_DATA", "AUGMENT", "SIMULATE_SCENE"):
+                self.data_action_used = True
+            self.action_counts[final_action] = self.action_counts.get(final_action, 0) + 1
+            self.last_action_info = {"action": final_action, "ok": final_res.get("ok"),
+                                     "error": final_res.get("error"),
+                                     "next": (final_res.get("payload") or {}).get("next")}
+            self.last_action_name = final_action
+            rec = {"type": "action", "step": len(actions_log) + 1, **final_res,
+                   "action_id": self.actions_used, "action": final_action, "args": final_args,
+                   "source": source, "reason": final_reason, "attempts": attempts,
+                   "fallback_used": fallback_used, "llm_prompt": prompt_first,
+                   "llm_model_requested": self.model_name if self.llm_available else None,
+                   "llm_model_returned": returned_model, "usage": usage_last,
+                   "elapsed_total_s": round(self.elapsed(), 1)}
+            actions_log.append(rec)
+            with (self.out_dir / "actions.jsonl").open("a", encoding="utf-8") as f:
+                f.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
+            print(f"action {self.actions_used}: {final_action} source={source} ok={final_res.get('ok')} "
+                  f"err={final_res.get('error')} attempts={len(attempts)} trials={self.trials_used} "
+                  f"actions={self.actions_used} elapsed={self.elapsed():.1f}s", flush=True)
+            if final_action == "STOP":
+                break
+            if self.trials and self.no_improve >= 2:
+                self.stop_reason = "two_trials_no_improvement"; break
+        self.actions_log = actions_log
+        self.stop_reason = self.stop_reason or "budget_exhausted"
+        return actions_log
+
+    # ---------- outputs & final test ----------
+    def save_trials(self):
+        fields = ["trial", "source", "data_hash", "n_scenes", "n_samples", "mode_mix", "custom",
+                  "lr", "d_model", "n_layers", "n_heads", "d_ff", "dropout", "loss_w", "epochs",
+                  "clean_loc_err_cm_mean", "clean_loc_err_cm_std", "clean_loc_seed1", "clean_loc_seed2",
+                  "clean_val_loss_mean", "clean_val_loss_std", "mixed_val_loss_mean",
+                  "train_loss_mean", "train_val_gap", "best_epoch_seed1", "best_epoch_seed2",
+                  "elapsed_s", "keep"]
+        with (self.out_dir / "trials.csv").open("w", newline="", encoding="utf-8-sig") as f:
+            wr = csv.DictWriter(f, fieldnames=fields); wr.writeheader()
+            for t in self.trials:
+                row = {"trial": t["trial"], "source": t["source"], "data_hash": t["recipe_hash"],
+                       "n_scenes": len(t["recipe"]["scene_ids"]), "n_samples": t["n_samples"],
+                       "mode_mix": json.dumps(t["recipe"]["mode_mix"]),
+                       "custom": json.dumps(t["recipe"]["custom"]),
+                       "clean_loc_err_cm_mean": round(t["clean_loc_err_cm_mean"], 4),
+                       "clean_loc_err_cm_std": round(t["clean_loc_err_cm_std"], 4),
+                       "clean_loc_seed1": round(t["clean_loc_seed1"], 4),
+                       "clean_loc_seed2": round(t["clean_loc_seed2"], 4),
+                       "clean_val_loss_mean": round(t["clean_val_loss_mean"], 6),
+                       "clean_val_loss_std": round(t["clean_val_loss_std"], 6),
+                       "mixed_val_loss_mean": round(t["mixed_val_loss_mean"], 6),
+                       "train_loss_mean": round(t["train_loss_mean"], 6),
+                       "train_val_gap": round(t["train_val_gap"], 6),
+                       "best_epoch_seed1": t["best_epoch_seed1"], "best_epoch_seed2": t["best_epoch_seed2"],
+                       "elapsed_s": round(t["elapsed_s"], 2), "keep": t["keep"]}
+                row.update(t["hpo"]); wr.writerow(row)
+        recipes = {"best_recipe_hash": (self.best["recipe_hash"] if self.best else None),
+                   "recipes": list(self.recipes_seen.values())}
+        (self.out_dir / "data_recipes.json").write_text(json.dumps(recipes, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    def final_test(self):
+        if self.best is None:
+            best_recipe = self.default_recipe; best_hpo = dict(BASELINE_HPO)
+            best_hash = _recipe_key(best_recipe)[0]
+        else:
+            best_recipe = self.best["recipe"]; best_hpo = self.best["hpo"]; best_hash = self.best["recipe_hash"]
+        print("final test_v1 clean evaluation ...", flush=True)
+        models = []; per_model = {}
+        configs = [("best_v4", best_recipe, best_hpo), ("baseline", self.default_recipe, dict(BASELINE_HPO))]
+        for label, recipe, hpo in configs:
+            samples = self.build_samples(recipe)
+            outs = []
+            for seed in SEEDS:
+                o = _train_seed_diag_v4(hpo, samples, self.val_all, self.val_clean,
+                                        self.val_all_loc, self.val_clean_loc, self.device, seed)
+                with (self.logs_dir / f"final_{label}_seed{seed}.csv").open("w", newline="", encoding="utf-8-sig") as f:
+                    wr = csv.DictWriter(f, fieldnames=["epoch", "train_loss", "clean_val_loss", "clean_loc_err_cm"])
+                    wr.writeheader(); wr.writerows(o["log"])
+                outs.append(o)
+                models.append((f"{label}_seed{seed}", o["model"]))
+            per_model[label] = {"hpo": hpo, "data_hash": _recipe_key(recipe)[0],
+                                "clean_loc_err_cm": [o["clean_loc_err_cm"] for o in outs],
+                                "clean_val_loss": [o["clean_val_loss"] for o in outs],
+                                "mixed_val_loss": [o["mixed_val_loss"] for o in outs]}
+        rows = []
+        entries = [_prepare_scene_entry("v1", V1, f"scene_{i:04d}") for i in [1, 3, 5, 7, 9, 11, 13, 15, 17]]
+        for e in entries:
+            scene_p = e["arr"].astype(np.float32).copy()
+            resid = _residual(scene_p); feat = _trace_features(scene_p, resid)
+            J = _compute_J(resid, e["meta"], X_COMMON, Y_COMMON)
+            ft = torch.tensor(feat[None], device=self.device)
+            for label, model in models:
+                model.eval()
+                with torch.no_grad():
+                    w = model(ft).cpu().numpy()[0]
+                img = np.tensordot(w, J, axes=(0, 0))
+                m = _metrics_for_targets(img, e["targets"], e["wall_back"])
+                rows.append({"method": label, "scene": e["scene_id"], "err_dist_m": m["err_dist_m"]})
+        with (self.out_dir / "test_v1_clean_eval.csv").open("w", newline="", encoding="utf-8-sig") as f:
+            wr = csv.DictWriter(f, fieldnames=["method", "scene", "err_dist_m"]); wr.writeheader(); wr.writerows(rows)
+        summary = {}
+        for label in ["best_v4", "baseline"]:
+            rs = [r for r in rows if r["method"].startswith(label + "_")]
+            per_seed = {}
+            for seed in SEEDS:
+                e_arr = [float(r["err_dist_m"]) for r in rs if r["method"] == f"{label}_seed{seed}"]
+                per_seed[str(seed)] = {"mean_cm": round(float(np.mean(e_arr)) * 100, 2),
+                                       "std_cm": round(float(np.std(e_arr)) * 100, 2), "n": len(e_arr)}
+            smeans = [per_seed[str(s)]["mean_cm"] for s in SEEDS]
+            summary[label] = {"per_seed": per_seed, "seed_mean_cm": round(float(np.mean(smeans)), 2),
+                              "seed_std_cm": round(float(np.std(smeans, ddof=1)), 2),
+                              "clean_loc_err_cm": per_model[label]["clean_loc_err_cm"],
+                              "clean_val_loss": per_model[label]["clean_val_loss"],
+                              "config": per_model[label]}
+        for label, v in summary.items():
+            print(f"test_v1 clean {label}: {v['seed_mean_cm']} ± {v['seed_std_cm']} cm {v['per_seed']}", flush=True)
+        return summary
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out-dir", default=str(OUT))
+    ap.add_argument("--max-actions", type=int, default=MAX_ACTIONS)
+    ap.add_argument("--max-trials", type=int, default=MAX_TRIALS)
+    ap.add_argument("--max-simulate", type=int, default=MAX_SIM)
+    ap.add_argument("--no-eval-test", action="store_true")
+    args = ap.parse_args()
+    out_dir = Path(args.out_dir); out_dir.mkdir(parents=True, exist_ok=True)
+    if (out_dir / "actions.jsonl").exists():
+        (out_dir / "actions.jsonl").unlink()
+    agent = HPOAgentV4(out_dir, max_actions=args.max_actions, max_trials=args.max_trials, max_sim=args.max_simulate)
+    actions_log = agent.run()
+    agent.save_trials()
+    test_summary = None if args.no_eval_test else agent.final_test()
+
+    if agent.best is not None:
+        best_recipe = agent.best["recipe"]; best_hpo = agent.best["hpo"]
+        best_loc = agent.best["clean_loc_err_cm_mean"]; best_loc_std = agent.best["clean_loc_err_cm_std"]
+        best_val = agent.best["clean_val_loss_mean"]; best_val_std = agent.best["clean_val_loss_std"]
+        best_trial = agent.best["trial"]; best_hash = agent.best["recipe_hash"]
+    else:
+        best_recipe = agent.default_recipe; best_hpo = dict(BASELINE_HPO)
+        best_loc = agent.baseline["clean_loc_err_cm_mean"]; best_loc_std = agent.baseline["clean_loc_err_cm_std"]
+        best_val = agent.baseline["clean_val_loss_mean"]; best_val_std = agent.baseline["clean_val_loss_std"]
+        best_trial = None; best_hash = _recipe_key(best_recipe)[0]
+    sim_scene = [s for s in agent.sim_candidates if s["scene_id"] in best_recipe["scene_ids"]]
+    best_data = {
+        "best_trial": best_trial, "recipe_hash": best_hash, "recipe": best_recipe,
+        "n_scenes": len(best_recipe["scene_ids"]), "scenes": best_recipe["scene_ids"],
+        "mode_mix": best_recipe["mode_mix"], "custom": best_recipe["custom"],
+        "n_samples": len(agent.build_samples(best_recipe)),
+        "contains_simulated_scene": bool(sim_scene), "simulated_scene_used": [s["scene_id"] for s in sim_scene],
+        "simulate_used": agent.sim_used,
+        "data_is_default": (_recipe_key(best_recipe)[0] == _recipe_key(agent.default_recipe)[0]),
+    }
+    (out_dir / "best_data.json").write_text(json.dumps(best_data, indent=2, ensure_ascii=False), encoding="utf-8")
+    best_config = {
+        "objective": "clean_loc_err_cm (6 clean val samples, mean over seeds [20261229,20261230]; lower is better)",
+        "best_trial": best_trial, "best_hpo": best_hpo, "best_data_hash": best_hash,
+        "best_clean_loc_err_cm_mean": round(best_loc, 4),
+        "best_clean_loc_err_cm_std": round(best_loc_std, 4),
+        "best_clean_val_loss_mean": round(best_val, 6),
+        "best_clean_val_loss_std": round(best_val_std, 6),
+        "baseline": {"hpo": BASELINE_HPO, "data_hash": _recipe_key(agent.default_recipe)[0],
+                     "clean_loc_err_cm_mean": round(agent.baseline["clean_loc_err_cm_mean"], 4),
+                     "clean_loc_err_cm_std": round(agent.baseline["clean_loc_err_cm_std"], 4),
+                     "clean_val_loss_mean": round(agent.baseline["clean_val_loss_mean"], 6),
+                     "clean_val_loss_std": round(agent.baseline["clean_val_loss_std"], 6),
+                     "mixed_val_loss_mean": round(agent.baseline["mixed_val_loss_mean"], 6)},
+        "trials_run": len(agent.trials), "actions_used": agent.actions_used,
+        "action_counts": agent.action_counts,
+        "duplicate_rejections": agent.duplicate_rejections, "retries": agent.retry_count,
+        "fallbacks": agent.fallback_count, "data_action_used": agent.data_action_used,
+        "sim_used": agent.sim_used, "sim_candidates": agent.sim_candidates,
+        "stop_reason": agent.stop_reason,
+        "llm_available": agent.llm_available, "llm_used": agent.llm_calls > 0,
+        "llm_calls": agent.llm_calls, "llm_errors": agent.llm_errors,
+        "device": str(agent.device), "total_elapsed_s": round(agent.elapsed(), 1),
+        "test_v1_clean_eval": test_summary,
+    }
+    (out_dir / "best_config.json").write_text(json.dumps(best_config, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    # curve: main clean_loc_err_cm + small clean_val_loss panel
+    if agent.trials:
+        x = [t["trial"] for t in agent.trials]
+        yloc = [t["clean_loc_err_cm_mean"] for t in agent.trials]
+        yval = [t["clean_val_loss_mean"] for t in agent.trials]
+        bsf = []; cur = float("inf")
+        for v in yloc:
+            cur = min(cur, v); bsf.append(cur)
+        fig, axes = plt.subplots(1, 2, figsize=(12.5, 4.8), constrained_layout=True)
+        ax = axes[0]
+        ax.plot(x, yloc, "-o", color="#257de0", lw=1.8, ms=7, label="trial clean_loc_err_cm")
+        ax.step(x, bsf, where="post", color="#f47230", lw=2.2, label="best-so-far")
+        ax.axhline(agent.baseline["clean_loc_err_cm_mean"], color="#666666", ls="--", lw=1.5,
+                   label=f"baseline ({agent.baseline['clean_loc_err_cm_mean']:.2f} cm)")
+        for t in agent.trials:
+            if best_trial is not None and t["trial"] == best_trial:
+                ax.annotate(f"best t{t['trial']}: {t['clean_loc_err_cm_mean']:.2f} cm",
+                            (t["trial"], t["clean_loc_err_cm_mean"]), textcoords="offset points",
+                            xytext=(16, 12), ha="left", fontsize=8.5, color="#f47230")
+        ax.set_xlabel("trial"); ax.set_ylabel("clean val localization error / cm (lower is better)")
+        ax.set_title("HPO Agent v4: primary objective clean_loc_err_cm")
+        ax.set_xticks(x); ax.grid(alpha=0.25, ls="--"); ax.legend(frameon=False, fontsize=8.2)
+        ax.set_ylim(bottom=max(0.0, min(yloc + [agent.baseline["clean_loc_err_cm_mean"]]) - 0.5))
+        ax = axes[1]
+        ax.plot(x, yval, "-o", color="#00b894", lw=1.6, ms=6.5, label="trial clean_val_loss")
+        ax.axhline(agent.baseline["clean_val_loss_mean"], color="#666666", ls="--", lw=1.4,
+                   label=f"baseline val_loss ({agent.baseline['clean_val_loss_mean']:.5f})")
+        ax.set_xlabel("trial"); ax.set_ylabel("clean_val_loss (auxiliary)")
+        ax.set_title("Auxiliary: clean_val_loss")
+        ax.set_xticks(x); ax.grid(alpha=0.25, ls="--"); ax.legend(frameon=False, fontsize=8.2)
+        fig.savefig(out_dir / "agent_hpo_v4_curve.png", dpi=300, bbox_inches="tight")
+        plt.close(fig)
+    else:
+        fig, ax = plt.subplots(figsize=(6, 4)); ax.text(0.5, 0.5, "no trials", ha="center")
+        fig.savefig(out_dir / "agent_hpo_v4_curve.png"); plt.close(fig)
+    if agent.sim_used == 0:
+        (agent.sim_logs / "README.txt").write_text("No SIMULATE_SCENE action was executed in this run.\n", encoding="utf-8")
+    print(f"done: actions={agent.actions_used} trials={len(agent.trials)} sim_used={agent.sim_used} "
+          f"best_loc={best_loc:.4f} baseline_loc={agent.baseline['clean_loc_err_cm_mean']:.4f} "
+          f"llm_calls={agent.llm_calls} llm_errors={agent.llm_errors} total={agent.elapsed():.1f}s", flush=True)
+
+
+if __name__ == "__main__":
+    main()

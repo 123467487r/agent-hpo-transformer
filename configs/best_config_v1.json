@@ -1,0 +1,115 @@
+{
+  "best_trial": 5,
+  "best_source": "llm",
+  "best_config": {
+    "lr": 0.003,
+    "d_model": 48,
+    "n_layers": 2,
+    "n_heads": 4,
+    "d_ff": 256,
+    "dropout": 0.1,
+    "loss_w": 0.02,
+    "epochs": 45
+  },
+  "best_val_loss": 1.202565,
+  "best_train_loss": 1.185865,
+  "baseline_config": {
+    "lr": 0.001,
+    "d_model": 32,
+    "n_layers": 2,
+    "n_heads": 4,
+    "d_ff": 128,
+    "dropout": 0.0,
+    "loss_w": 0.02,
+    "epochs": 45
+  },
+  "baseline_val_loss": 1.207058,
+  "trials_run": 8,
+  "max_trials": 8,
+  "llm_available": true,
+  "llm_used": true,
+  "llm_calls": 8,
+  "llm_errors": 0,
+  "device": "cuda",
+  "total_elapsed_s": 491.0,
+  "test_v1_clean_eval": {
+    "best_mean_err_cm": 4.19,
+    "baseline_mean_err_cm": 4.08,
+    "best_per_scene": [
+      {
+        "scene": "scene_0001",
+        "err_dist_m": 0.0583
+      },
+      {
+        "scene": "scene_0003",
+        "err_dist_m": 0.0255
+      },
+      {
+        "scene": "scene_0005",
+        "err_dist_m": 0.031
+      },
+      {
+        "scene": "scene_0007",
+        "err_dist_m": 0.0449
+      },
+      {
+        "scene": "scene_0009",
+        "err_dist_m": 0.0368
+      },
+      {
+        "scene": "scene_0011",
+        "err_dist_m": 0.0261
+      },
+      {
+        "scene": "scene_0013",
+        "err_dist_m": 0.0583
+      },
+      {
+        "scene": "scene_0015",
+        "err_dist_m": 0.0326
+      },
+      {
+        "scene": "scene_0017",
+        "err_dist_m": 0.0636
+      }
+    ],
+    "baseline_per_scene": [
+      {
+        "scene": "scene_0001",
+        "err_dist_m": 0.0632
+      },
+      {
+        "scene": "scene_0003",
+        "err_dist_m": 0.0255
+      },
+      {
+        "scene": "scene_0005",
+        "err_dist_m": 0.031
+      },
+      {
+        "scene": "scene_0007",
+        "err_dist_m": 0.0358
+      },
+      {
+        "scene": "scene_0009",
+        "err_dist_m": 0.0368
+      },
+      {
+        "scene": "scene_0011",
+        "err_dist_m": 0.0261
+      },
+      {
+        "scene": "scene_0013",
+        "err_dist_m": 0.0583
+      },
+      {
+        "scene": "scene_0015",
+        "err_dist_m": 0.0268
+      },
+      {
+        "scene": "scene_0017",
+        "err_dist_m": 0.0636
+      }
+    ]
+  }
+}

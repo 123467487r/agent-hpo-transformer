@@ -1,0 +1,18 @@
+CMD: C:\Users\pc\AppData\Local\Programs\Python\Python313\python.exe C:\Users\pc\Desktop\毕业设计\scripts\run_sims.py --data-dir C:\Users\pc\Desktop\毕业设计\data\sim\v1_full --scenes scene_0002 --workers 1 --omp-threads 2 --skip-existing --no-keep-h5
+time_window=25 ns (from config.json)
+run_id=20261230_031403  scenes=1  workers=1  omp_threads=2  traces=60
+[ok     ] scene_0002  targets=1  325.1s
+
+finished: 1/1 ok, 0 failed
+
+run_sims returncode=0
+
+CMD: C:\Users\pc\AppData\Local\Programs\Python\Python313\python.exe C:\Users\pc\Desktop\毕业设计\scripts\relabel.py --data-dir C:\Users\pc\Desktop\毕业设计\data\sim\v1_full --scenes scene_0002
+scene_0002 T1: true_x=2.824  apex_trace=52  apex_x=2.800  apex_depth=1.329  SNR=19.9 dB  old_apex_x=2.800  dx=+0.000
+relabeled 1 scene(s); index.csv rebuilt
+relabel.py returncode=0
+
+CMD: C:\Users\pc\AppData\Local\Programs\Python\Python313\python.exe C:\Users\pc\Desktop\毕业设计\scripts\check_dataset.py --data-dir C:\Users\pc\Desktop\毕业设计\data\sim\v1_full --scenes scene_0002
+check summary: {'ok': 1}
+report: C:\Users\pc\Desktop\��ҵ���\data\sim\v1_full\check_report.csv
+check_dataset.py returncode=0

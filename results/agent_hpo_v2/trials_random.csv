@@ -1,0 +1,9 @@
+﻿trial,source,clean_val_loss_mean,clean_val_loss_std,mixed_val_loss_mean,clean_seed1,clean_seed2,mixed_seed1,mixed_seed2,best_epoch_seed1,best_epoch_seed2,elapsed_s,reason,lr,d_model,n_layers,n_heads,d_ff,dropout,loss_w,epochs
+1,random,1.027012,0.001909,1.17191,1.028362,1.025663,1.172585,1.171235,22,30,51.376269,fixed-seed random search (no replacement),0.003,16,1,2,256,0.1,0.1,30
+2,random,1.032079,0.000437,1.174163,1.032388,1.03177,1.174263,1.174062,6,10,15.917311,fixed-seed random search (no replacement),0.003,16,1,4,64,0.1,0.1,10
+3,random,1.02585,0.001335,1.171675,1.026794,1.024906,1.171901,1.171449,19,20,32.504957,fixed-seed random search (no replacement),0.003,32,1,4,128,0.1,0.1,20
+4,random,1.028897,0.004937,1.172874,1.032388,1.025406,1.17445,1.171298,20,20,33.460199,fixed-seed random search (no replacement),0.003,48,1,4,256,0.0,0.1,20
+5,random,1.027153,0.00135,1.172059,1.028108,1.026199,1.172316,1.171802,30,30,48.984985,fixed-seed random search (no replacement),0.001,16,2,4,128,0.1,0.1,30
+6,random,1.024707,0.001142,1.173703,1.0239,1.025515,1.173067,1.174339,10,10,19.198234,fixed-seed random search (no replacement),0.0003,32,1,4,256,0.0,0.02,10
+7,random,0.995002,0.000163,1.164801,0.995117,0.994886,1.164279,1.165322,15,16,52.120431,fixed-seed random search (no replacement),0.003,32,2,2,128,0.0,0.02,30
+8,random,1.01134,0.003728,1.170059,1.013977,1.008704,1.170858,1.169259,10,10,17.12913,fixed-seed random search (no replacement),0.001,48,2,4,64,0.0,0.02,10

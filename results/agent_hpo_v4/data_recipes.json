@@ -1,0 +1,280 @@
+{
+  "best_recipe_hash": "f22f42484b1e",
+  "recipes": [
+    {
+      "recipe": {
+        "scene_ids": [
+          "scene_0001",
+          "scene_0005",
+          "scene_0007",
+          "scene_0013",
+          "scene_0017",
+          "scene_0019",
+          "scene_0025",
+          "scene_0029",
+          "scene_0031",
+          "scene_0037",
+          "scene_0041",
+          "scene_0043",
+          "scene_0049",
+          "scene_0053",
+          "scene_0055",
+          "scene_0061",
+          "scene_0065",
+          "scene_0067",
+          "scene_0073",
+          "scene_0077",
+          "scene_0079",
+          "scene_0085",
+          "scene_0089",
+          "scene_0091",
+          "scene_0097",
+          "scene_0101",
+          "scene_0103",
+          "scene_0109",
+          "scene_0113",
+          "scene_0115",
+          "scene_0121",
+          "scene_0125",
+          "scene_0127",
+          "scene_0133",
+          "scene_0137",
+          "scene_0139",
+          "scene_0145",
+          "scene_0149",
+          "scene_0151",
+          "scene_0157",
+          "scene_0161",
+          "scene_0163",
+          "scene_0169",
+          "scene_0173",
+          "scene_0175",
+          "scene_0181",
+          "scene_0185",
+          "scene_0187"
+        ],
+        "mode_mix": {
+          "clean": 2,
+          "mild": 2,
+          "severe": 2
+        },
+        "custom": []
+      },
+      "trial": 0,
+      "clean_loc_err_cm_mean": 3.9683333333333333,
+      "clean_val_loss_mean": 1.0115124583244324
+    },
+    {
+      "recipe": {
+        "scene_ids": [
+          "scene_0001",
+          "scene_0005",
+          "scene_0007",
+          "scene_0013",
+          "scene_0017",
+          "scene_0019",
+          "scene_0025",
+          "scene_0029",
+          "scene_0031",
+          "scene_0037",
+          "scene_0041",
+          "scene_0043",
+          "scene_0049",
+          "scene_0053",
+          "scene_0055",
+          "scene_0061",
+          "scene_0065",
+          "scene_0067",
+          "scene_0073",
+          "scene_0077",
+          "scene_0079",
+          "scene_0085",
+          "scene_0089",
+          "scene_0091",
+          "scene_0097",
+          "scene_0101",
+          "scene_0103",
+          "scene_0109",
+          "scene_0113",
+          "scene_0115",
+          "scene_0121",
+          "scene_0125",
+          "scene_0127",
+          "scene_0133",
+          "scene_0137",
+          "scene_0139",
+          "scene_0145",
+          "scene_0149",
+          "scene_0151",
+          "scene_0157",
+          "scene_0161",
+          "scene_0163",
+          "scene_0169",
+          "scene_0173",
+          "scene_0175",
+          "scene_0181",
+          "scene_0185",
+          "scene_0187"
+        ],
+        "mode_mix": {
+          "clean": 3,
+          "mild": 2,
+          "severe": 1
+        },
+        "custom": [
+          {
+            "noise_snr_db": 25.0,
+            "jitter_ps": 30.0,
+            "gain_jitter": 0.03,
+            "dropout": 0.02,
+            "count": 2
+          }
+        ]
+      },
+      "trial": 2,
+      "clean_loc_err_cm_mean": 3.9316666666666666,
+      "clean_val_loss_mean": 1.0086444020271301
+    },
+    {
+      "recipe": {
+        "scene_ids": [
+          "scene_0001",
+          "scene_0005",
+          "scene_0007",
+          "scene_0013",
+          "scene_0017",
+          "scene_0019",
+          "scene_0025",
+          "scene_0029",
+          "scene_0031",
+          "scene_0037",
+          "scene_0041",
+          "scene_0043",
+          "scene_0049",
+          "scene_0053",
+          "scene_0055",
+          "scene_0061",
+          "scene_0065",
+          "scene_0067",
+          "scene_0073",
+          "scene_0077",
+          "scene_0079",
+          "scene_0085",
+          "scene_0089",
+          "scene_0091",
+          "scene_0097",
+          "scene_0101",
+          "scene_0103",
+          "scene_0109",
+          "scene_0113",
+          "scene_0115",
+          "scene_0121",
+          "scene_0125",
+          "scene_0127",
+          "scene_0133",
+          "scene_0137",
+          "scene_0139",
+          "scene_0145",
+          "scene_0149",
+          "scene_0151",
+          "scene_0157",
+          "scene_0161",
+          "scene_0163",
+          "scene_0169",
+          "scene_0173",
+          "scene_0175",
+          "scene_0181",
+          "scene_0185",
+          "scene_0187"
+        ],
+        "mode_mix": {
+          "clean": 4,
+          "mild": 2,
+          "severe": 1
+        },
+        "custom": [
+          {
+            "noise_snr_db": 30.0,
+            "jitter_ps": 20.0,
+            "gain_jitter": 0.02,
+            "dropout": 0.01,
+            "count": 2
+          }
+        ]
+      },
+      "trial": 4,
+      "clean_loc_err_cm_mean": 3.9383333333333335,
+      "clean_val_loss_mean": 1.0071892738342285
+    },
+    {
+      "recipe": {
+        "scene_ids": [
+          "scene_0049",
+          "scene_0053",
+          "scene_0055",
+          "scene_0061",
+          "scene_0065",
+          "scene_0067",
+          "scene_0073",
+          "scene_0077",
+          "scene_0079",
+          "scene_0085",
+          "scene_0089",
+          "scene_0091"
+        ],
+        "mode_mix": {
+          "clean": 4,
+          "mild": 2,
+          "severe": 1
+        },
+        "custom": [
+          {
+            "noise_snr_db": 30.0,
+            "jitter_ps": 20.0,
+            "gain_jitter": 0.02,
+            "dropout": 0.01,
+            "count": 2
+          }
+        ]
+      },
+      "trial": 5,
+      "clean_loc_err_cm_mean": 3.569166666666667,
+      "clean_val_loss_mean": 1.0127782821655273
+    },
+    {
+      "recipe": {
+        "scene_ids": [
+          "scene_0145",
+          "scene_0149",
+          "scene_0151",
+          "scene_0157",
+          "scene_0161",
+          "scene_0163",
+          "scene_0169",
+          "scene_0173",
+          "scene_0175",
+          "scene_0181",
+          "scene_0185",
+          "scene_0187"
+        ],
+        "mode_mix": {
+          "clean": 4,
+          "mild": 2,
+          "severe": 1
+        },
+        "custom": [
+          {
+            "noise_snr_db": 30.0,
+            "jitter_ps": 20.0,
+            "gain_jitter": 0.02,
+            "dropout": 0.01,
+            "count": 2
+          }
+        ]
+      },
+      "trial": 6,
+      "clean_loc_err_cm_mean": 3.9574999999999996,
+      "clean_val_loss_mean": 1.0254793763160706
+    }
+  ]
+}

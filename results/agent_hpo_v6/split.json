@@ -1,0 +1,192 @@
+{
+  "source": "data/sim/v1_full/trainval60_manifest.json train48+val12 (60 simulated scenes)",
+  "split_seed": 20261230,
+  "per_material_seed": {
+    "brick": 20261230,
+    "concrete": 20261231,
+    "gypsum": 20261232,
+    "plywood": 20261233
+  },
+  "rule": "per wall material: 3 single-target main-val + 1 double-target diagnostic + 11 train; double-target is diagnostic only (not in score/selection/train pool)",
+  "train_ids": [
+    "scene_0005",
+    "scene_0007",
+    "scene_0017",
+    "scene_0019",
+    "scene_0028",
+    "scene_0029",
+    "scene_0031",
+    "scene_0037",
+    "scene_0041",
+    "scene_0043",
+    "scene_0047",
+    "scene_0049",
+    "scene_0053",
+    "scene_0055",
+    "scene_0065",
+    "scene_0067",
+    "scene_0077",
+    "scene_0079",
+    "scene_0083",
+    "scene_0085",
+    "scene_0090",
+    "scene_0091",
+    "scene_0101",
+    "scene_0103",
+    "scene_0107",
+    "scene_0109",
+    "scene_0113",
+    "scene_0114",
+    "scene_0115",
+    "scene_0125",
+    "scene_0127",
+    "scene_0139",
+    "scene_0143",
+    "scene_0149",
+    "scene_0151",
+    "scene_0157",
+    "scene_0161",
+    "scene_0163",
+    "scene_0167",
+    "scene_0175",
+    "scene_0179",
+    "scene_0181",
+    "scene_0185",
+    "scene_0187"
+  ],
+  "val_ids": [
+    "scene_0001",
+    "scene_0013",
+    "scene_0018",
+    "scene_0025",
+    "scene_0052",
+    "scene_0061",
+    "scene_0073",
+    "scene_0089",
+    "scene_0097",
+    "scene_0121",
+    "scene_0133",
+    "scene_0137",
+    "scene_0145",
+    "scene_0148",
+    "scene_0169",
+    "scene_0173"
+  ],
+  "val_single_ids": [
+    "scene_0001",
+    "scene_0013",
+    "scene_0025",
+    "scene_0052",
+    "scene_0061",
+    "scene_0073",
+    "scene_0097",
+    "scene_0121",
+    "scene_0133",
+    "scene_0145",
+    "scene_0148",
+    "scene_0169"
+  ],
+  "val_double_ids": [
+    "scene_0018",
+    "scene_0089",
+    "scene_0137",
+    "scene_0173"
+  ],
+  "val_target_ids": [
+    "scene_0001",
+    "scene_0013",
+    "scene_0025",
+    "scene_0052",
+    "scene_0061",
+    "scene_0073",
+    "scene_0097",
+    "scene_0121",
+    "scene_0133",
+    "scene_0145",
+    "scene_0148",
+    "scene_0169"
+  ],
+  "val_empty_ids": [],
+  "per_material": {
+    "brick": {
+      "total": 15,
+      "train": 11,
+      "val_single": 3,
+      "val_double_diag": 1,
+      "source_counts": {
+        "0": 6,
+        "1": 4,
+        "2": 5
+      },
+      "val_single_ids": [
+        "scene_0097",
+        "scene_0121",
+        "scene_0133"
+      ],
+      "val_double_ids": [
+        "scene_0137"
+      ]
+    },
+    "concrete": {
+      "total": 15,
+      "train": 11,
+      "val_single": 3,
+      "val_double_diag": 1,
+      "source_counts": {
+        "0": 6,
+        "1": 5,
+        "2": 4
+      },
+      "val_single_ids": [
+        "scene_0145",
+        "scene_0148",
+        "scene_0169"
+      ],
+      "val_double_ids": [
+        "scene_0173"
+      ]
+    },
+    "gypsum": {
+      "total": 15,
+      "train": 11,
+      "val_single": 3,
+      "val_double_diag": 1,
+      "source_counts": {
+        "0": 5,
+        "1": 5,
+        "2": 5
+      },
+      "val_single_ids": [
+        "scene_0001",
+        "scene_0013",
+        "scene_0025"
+      ],
+      "val_double_ids": [
+        "scene_0018"
+      ]
+    },
+    "plywood": {
+      "total": 15,
+      "train": 11,
+      "val_single": 3,
+      "val_double_diag": 1,
+      "source_counts": {
+        "0": 5,
+        "1": 5,
+        "2": 5
+      },
+      "val_single_ids": [
+        "scene_0052",
+        "scene_0061",
+        "scene_0073"
+      ],
+      "val_double_ids": [
+        "scene_0089"
+      ]
+    }
+  },
+  "n_train": 44,
+  "n_val_single": 12,
+  "n_val_double_diag": 4,
+  "n_val_total": 16
+}

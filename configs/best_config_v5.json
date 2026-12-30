@@ -1,0 +1,345 @@
+{
+  "objective": "score = mean_err + 0.3*max_material_err (cm) on 12 clean val samples (4 materials x 3); lower is better",
+  "best_trial": 5,
+  "best_hpo": {
+    "lr": 0.001,
+    "d_model": 48,
+    "n_layers": 2,
+    "n_heads": 4,
+    "d_ff": 256,
+    "dropout": 0.1,
+    "loss_w": 0.1,
+    "epochs": 30
+  },
+  "best_data_hash": "76769fc22c6d",
+  "best_clean_score_mean": 30.1706,
+  "best_clean_score_std": 3.0883,
+  "best_clean_loc_err_cm_mean": 18.9496,
+  "best_worst_mat": "gypsum",
+  "best_worst_mat_err_cm": 37.4033,
+  "best_clean_mat_err_cm": {
+    "gypsum": 37.4033,
+    "plywood": 29.5783,
+    "brick": 4.6667,
+    "concrete": 4.15
+  },
+  "best_clean_val_loss_mean": 1.093906,
+  "best_clean_val_loss_std": 0.005092,
+  "baseline": {
+    "hpo": {
+      "lr": 0.001,
+      "d_model": 32,
+      "n_layers": 2,
+      "n_heads": 4,
+      "d_ff": 128,
+      "dropout": 0.0,
+      "loss_w": 0.02,
+      "epochs": 30
+    },
+    "data_hash": "ab99c74cd390",
+    "clean_score_mean": 33.743,
+    "clean_score_std": 0.0075,
+    "clean_loc_err_cm_mean": 21.2675,
+    "clean_mat_err_cm": {
+      "gypsum": 41.585,
+      "plywood": 35.465,
+      "brick": 4.2533,
+      "concrete": 3.7667
+    },
+    "worst_mat": "gypsum",
+    "worst_mat_err_cm": 41.585,
+    "clean_val_loss_mean": 1.096273,
+    "mixed_val_loss_mean": 1.220647
+  },
+  "trials_run": 5,
+  "actions_used": 18,
+  "action_counts": {
+    "SET_HPO": 4,
+    "AUGMENT": 4,
+    "TRAIN_EVAL": 5,
+    "DIAGNOSE": 4,
+    "SIMULATE_SCENE": 1
+  },
+  "duplicate_rejections": 0,
+  "retries": 2,
+  "fallbacks": 1,
+  "data_action_used": true,
+  "sim_used": 1,
+  "sim_candidates": [
+    {
+      "scene_id": "scene_0002",
+      "wall_material": "gypsum",
+      "wall_thickness_m": 0.104,
+      "n_targets": 1,
+      "split": "train",
+      "wall_config": "gypsum_10cm"
+    },
+    {
+      "scene_id": "scene_0003",
+      "wall_material": "gypsum",
+      "wall_thickness_m": 0.104,
+      "n_targets": 1,
+      "split": "train",
+      "wall_config": "gypsum_10cm"
+    },
+    {
+      "scene_id": "scene_0050",
+      "wall_material": "plywood",
+      "wall_thickness_m": 0.104,
+      "n_targets": 1,
+      "split": "train",
+      "wall_config": "plywood_10cm"
+    },
+    {
+      "scene_id": "scene_0051",
+      "wall_material": "plywood",
+      "wall_thickness_m": 0.104,
+      "n_targets": 1,
+      "split": "train",
+      "wall_config": "plywood_10cm"
+    },
+    {
+      "scene_id": "scene_0098",
+      "wall_material": "brick",
+      "wall_thickness_m": 0.104,
+      "n_targets": 1,
+      "split": "train",
+      "wall_config": "brick_10cm"
+    },
+    {
+      "scene_id": "scene_0099",
+      "wall_material": "brick",
+      "wall_thickness_m": 0.104,
+      "n_targets": 1,
+      "split": "train",
+      "wall_config": "brick_10cm"
+    }
+  ],
+  "stop_reason": "max_actions",
+  "llm_available": true,
+  "llm_used": true,
+  "llm_calls": 20,
+  "llm_errors": 0,
+  "device": "cuda",
+  "total_elapsed_s": 1150.6,
+  "test_v1_clean_eval": {
+    "best_v5": {
+      "per_seed": {
+        "20261229": {
+          "mean_cm": 4.68,
+          "std_cm": 1.77,
+          "n": 9
+        },
+        "20261230": {
+          "mean_cm": 4.64,
+          "std_cm": 1.75,
+          "n": 9
+        }
+      },
+      "seed_mean_cm": 4.66,
+      "seed_std_cm": 0.03,
+      "per_material": {
+        "brick": {
+          "per_seed_cm": {
+            "20261229": 3.87,
+            "20261230": 3.55
+          },
+          "seed_mean_cm": 3.71,
+          "seed_std_cm": 0.23
+        },
+        "concrete": {
+          "per_seed_cm": {
+            "20261229": 5.92,
+            "20261230": 5.92
+          },
+          "seed_mean_cm": 5.92,
+          "seed_std_cm": 0.0
+        },
+        "gypsum": {
+          "per_seed_cm": {
+            "20261229": 4.25,
+            "20261230": 4.45
+          },
+          "seed_mean_cm": 4.35,
+          "seed_std_cm": 0.14
+        }
+      },
+      "val_12": {
+        "score_seeds": [
+          32.35433333333333,
+          27.986833333333333
+        ],
+        "score_mean": 30.170583333333333,
+        "score_std": 3.0882888668322437,
+        "mean_err_cm_seeds": [
+          19.903333333333332,
+          17.995833333333334
+        ],
+        "mean_err_cm_mean": 18.949583333333333,
+        "mat_err_cm_mean": {
+          "gypsum": 37.403333333333336,
+          "plywood": 29.578333333333333,
+          "brick": 4.666666666666666,
+          "concrete": 4.15
+        },
+        "worst_mat": "gypsum",
+        "worst_mat_err_cm_mean": 37.403333333333336
+      },
+      "config": {
+        "hpo": {
+          "lr": 0.001,
+          "d_model": 48,
+          "n_layers": 2,
+          "n_heads": 4,
+          "d_ff": 256,
+          "dropout": 0.1,
+          "loss_w": 0.1,
+          "epochs": 30
+        },
+        "data_hash": "76769fc22c6d",
+        "clean_loc_err_cm": [
+          19.903333333333332,
+          17.995833333333334
+        ],
+        "clean_val_loss": [
+          1.0975067019462585,
+          1.0903048515319824
+        ],
+        "mixed_val_loss": [
+          1.22123064994812,
+          1.2194694519042968
+        ],
+        "val_12": {
+          "score_seeds": [
+            32.35433333333333,
+            27.986833333333333
+          ],
+          "score_mean": 30.170583333333333,
+          "score_std": 3.0882888668322437,
+          "mean_err_cm_seeds": [
+            19.903333333333332,
+            17.995833333333334
+          ],
+          "mean_err_cm_mean": 18.949583333333333,
+          "mat_err_cm_mean": {
+            "gypsum": 37.403333333333336,
+            "plywood": 29.578333333333333,
+            "brick": 4.666666666666666,
+            "concrete": 4.15
+          },
+          "worst_mat": "gypsum",
+          "worst_mat_err_cm_mean": 37.403333333333336
+        }
+      }
+    },
+    "baseline": {
+      "per_seed": {
+        "20261229": {
+          "mean_cm": 4.68,
+          "std_cm": 1.77,
+          "n": 9
+        },
+        "20261230": {
+          "mean_cm": 4.68,
+          "std_cm": 1.77,
+          "n": 9
+        }
+      },
+      "seed_mean_cm": 4.68,
+      "seed_std_cm": 0.0,
+      "per_material": {
+        "brick": {
+          "per_seed_cm": {
+            "20261229": 3.87,
+            "20261230": 3.87
+          },
+          "seed_mean_cm": 3.87,
+          "seed_std_cm": 0.0
+        },
+        "concrete": {
+          "per_seed_cm": {
+            "20261229": 5.92,
+            "20261230": 5.92
+          },
+          "seed_mean_cm": 5.92,
+          "seed_std_cm": 0.0
+        },
+        "gypsum": {
+          "per_seed_cm": {
+            "20261229": 4.25,
+            "20261230": 4.25
+          },
+          "seed_mean_cm": 4.25,
+          "seed_std_cm": 0.0
+        }
+      },
+      "val_12": {
+        "score_seeds": [
+          33.74833333333333,
+          33.73766666666666
+        ],
+        "score_mean": 33.742999999999995,
+        "score_std": 0.007542472332655676,
+        "mean_err_cm_seeds": [
+          21.24833333333333,
+          21.286666666666665
+        ],
+        "mean_err_cm_mean": 21.2675,
+        "mat_err_cm_mean": {
+          "gypsum": 41.584999999999994,
+          "plywood": 35.465,
+          "brick": 4.253333333333333,
+          "concrete": 3.766666666666667
+        },
+        "worst_mat": "gypsum",
+        "worst_mat_err_cm_mean": 41.584999999999994
+      },
+      "config": {
+        "hpo": {
+          "lr": 0.001,
+          "d_model": 32,
+          "n_layers": 2,
+          "n_heads": 4,
+          "d_ff": 128,
+          "dropout": 0.0,
+          "loss_w": 0.02,
+          "epochs": 30
+        },
+        "data_hash": "ab99c74cd390",
+        "clean_loc_err_cm": [
+          21.24833333333333,
+          21.286666666666665
+        ],
+        "clean_val_loss": [
+          1.0959636569023132,
+          1.0965814590454102
+        ],
+        "mixed_val_loss": [
+          1.2205954790115356,
+          1.2206979036331176
+        ],
+        "val_12": {
+          "score_seeds": [
+            33.74833333333333,
+            33.73766666666666
+          ],
+          "score_mean": 33.742999999999995,
+          "score_std": 0.007542472332655676,
+          "mean_err_cm_seeds": [
+            21.24833333333333,
+            21.286666666666665
+          ],
+          "mean_err_cm_mean": 21.2675,
+          "mat_err_cm_mean": {
+            "gypsum": 41.584999999999994,
+            "plywood": 35.465,
+            "brick": 4.253333333333333,
+            "concrete": 3.766666666666667
+          },
+          "worst_mat": "gypsum",
+          "worst_mat_err_cm_mean": 41.584999999999994
+        }
+      }
+    }
+  }
+}

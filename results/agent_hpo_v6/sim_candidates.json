@@ -1,0 +1,50 @@
+[
+  {
+    "scene_id": "scene_0003",
+    "wall_material": "gypsum",
+    "wall_thickness_m": 0.104,
+    "n_targets": 1,
+    "split": "train",
+    "wall_config": "gypsum_10cm"
+  },
+  {
+    "scene_id": "scene_0014",
+    "wall_material": "gypsum",
+    "wall_thickness_m": 0.2,
+    "n_targets": 1,
+    "split": "train",
+    "wall_config": "gypsum_20cm"
+  },
+  {
+    "scene_id": "scene_0050",
+    "wall_material": "plywood",
+    "wall_thickness_m": 0.104,
+    "n_targets": 1,
+    "split": "train",
+    "wall_config": "plywood_10cm"
+  },
+  {
+    "scene_id": "scene_0051",
+    "wall_material": "plywood",
+    "wall_thickness_m": 0.104,
+    "n_targets": 1,
+    "split": "train",
+    "wall_config": "plywood_10cm"
+  },
+  {
+    "scene_id": "scene_0098",
+    "wall_material": "brick",
+    "wall_thickness_m": 0.104,
+    "n_targets": 1,
+    "split": "train",
+    "wall_config": "brick_10cm"
+  },
+  {
+    "scene_id": "scene_0099",
+    "wall_material": "brick",
+    "wall_thickness_m": 0.104,
+    "n_targets": 1,
+    "split": "train",
+    "wall_config": "brick_10cm"
+  }
+]

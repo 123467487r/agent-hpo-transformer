@@ -1,0 +1,177 @@
+{
+  "objective": "clean_val_loss (6 clean val samples, mean over seeds [20261229,20261230])",
+  "best_trial": 3,
+  "best_hpo": {
+    "lr": 0.003,
+    "d_model": 32,
+    "n_layers": 2,
+    "n_heads": 4,
+    "d_ff": 128,
+    "dropout": 0.0,
+    "loss_w": 0.02,
+    "epochs": 30
+  },
+  "best_data_hash": "eccaa51df9a0",
+  "best_clean_val_loss_mean": 0.997717,
+  "best_clean_val_loss_std": 0.00191,
+  "baseline": {
+    "hpo": {
+      "lr": 0.001,
+      "d_model": 32,
+      "n_layers": 2,
+      "n_heads": 4,
+      "d_ff": 128,
+      "dropout": 0.0,
+      "loss_w": 0.02,
+      "epochs": 30
+    },
+    "data_hash": "eccaa51df9a0",
+    "clean_val_loss_mean": 0.99823,
+    "clean_val_loss_std": 0.004275,
+    "mixed_val_loss_mean": 1.210396
+  },
+  "trials_run": 3,
+  "actions_used": 12,
+  "sim_used": 0,
+  "sim_candidates": [
+    {
+      "scene_id": "scene_0002",
+      "wall_material": "gypsum",
+      "wall_thickness_m": 0.104,
+      "n_targets": 1,
+      "split": "train",
+      "wall_config": "gypsum_10cm"
+    },
+    {
+      "scene_id": "scene_0003",
+      "wall_material": "gypsum",
+      "wall_thickness_m": 0.104,
+      "n_targets": 1,
+      "split": "train",
+      "wall_config": "gypsum_10cm"
+    },
+    {
+      "scene_id": "scene_0050",
+      "wall_material": "plywood",
+      "wall_thickness_m": 0.104,
+      "n_targets": 1,
+      "split": "train",
+      "wall_config": "plywood_10cm"
+    },
+    {
+      "scene_id": "scene_0051",
+      "wall_material": "plywood",
+      "wall_thickness_m": 0.104,
+      "n_targets": 1,
+      "split": "train",
+      "wall_config": "plywood_10cm"
+    },
+    {
+      "scene_id": "scene_0098",
+      "wall_material": "brick",
+      "wall_thickness_m": 0.104,
+      "n_targets": 1,
+      "split": "train",
+      "wall_config": "brick_10cm"
+    },
+    {
+      "scene_id": "scene_0099",
+      "wall_material": "brick",
+      "wall_thickness_m": 0.104,
+      "n_targets": 1,
+      "split": "train",
+      "wall_config": "brick_10cm"
+    }
+  ],
+  "stop_reason": "max_actions",
+  "llm_available": true,
+  "llm_used": true,
+  "llm_calls": 12,
+  "llm_errors": 0,
+  "device": "cuda",
+  "total_elapsed_s": 397.5,
+  "test_v1_clean_eval": {
+    "best_v3": {
+      "per_seed": {
+        "20261229": {
+          "mean_cm": 4.67,
+          "std_cm": 2.04,
+          "n": 9
+        },
+        "20261230": {
+          "mean_cm": 4.21,
+          "std_cm": 1.84,
+          "n": 9
+        }
+      },
+      "seed_mean_cm": 4.44,
+      "seed_std_cm": 0.33,
+      "clean_val_loss": [
+        0.9990670084953308,
+        0.9963664412498474
+      ],
+      "config": {
+        "hpo": {
+          "lr": 0.003,
+          "d_model": 32,
+          "n_layers": 2,
+          "n_heads": 4,
+          "d_ff": 128,
+          "dropout": 0.0,
+          "loss_w": 0.02,
+          "epochs": 30
+        },
+        "data_hash": "eccaa51df9a0",
+        "clean_val_loss": [
+          0.9990670084953308,
+          0.9963664412498474
+        ],
+        "mixed_val_loss": [
+          1.2073494990666707,
+          1.2088903188705444
+        ]
+      }
+    },
+    "baseline": {
+      "per_seed": {
+        "20261229": {
+          "mean_cm": 4.21,
+          "std_cm": 1.9,
+          "n": 9
+        },
+        "20261230": {
+          "mean_cm": 3.84,
+          "std_cm": 1.61,
+          "n": 9
+        }
+      },
+      "seed_mean_cm": 4.03,
+      "seed_std_cm": 0.26,
+      "clean_val_loss": [
+        1.0012534856796265,
+        0.9952070713043213
+      ],
+      "config": {
+        "hpo": {
+          "lr": 0.001,
+          "d_model": 32,
+          "n_layers": 2,
+          "n_heads": 4,
+          "d_ff": 128,
+          "dropout": 0.0,
+          "loss_w": 0.02,
+          "epochs": 30
+        },
+        "data_hash": "eccaa51df9a0",
+        "clean_val_loss": [
+          1.0012534856796265,
+          0.9952070713043213
+        ],
+        "mixed_val_loss": [
+          1.2118503252665203,
+          1.2089417378107707
+        ]
+      }
+    }
+  }
+}

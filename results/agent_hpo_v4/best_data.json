@@ -1,0 +1,68 @@
+{
+  "best_trial": 5,
+  "recipe_hash": "f22f42484b1e",
+  "recipe": {
+    "scene_ids": [
+      "scene_0049",
+      "scene_0053",
+      "scene_0055",
+      "scene_0061",
+      "scene_0065",
+      "scene_0067",
+      "scene_0073",
+      "scene_0077",
+      "scene_0079",
+      "scene_0085",
+      "scene_0089",
+      "scene_0091"
+    ],
+    "mode_mix": {
+      "clean": 4,
+      "mild": 2,
+      "severe": 1
+    },
+    "custom": [
+      {
+        "noise_snr_db": 30.0,
+        "jitter_ps": 20.0,
+        "gain_jitter": 0.02,
+        "dropout": 0.01,
+        "count": 2
+      }
+    ]
+  },
+  "n_scenes": 12,
+  "scenes": [
+    "scene_0049",
+    "scene_0053",
+    "scene_0055",
+    "scene_0061",
+    "scene_0065",
+    "scene_0067",
+    "scene_0073",
+    "scene_0077",
+    "scene_0079",
+    "scene_0085",
+    "scene_0089",
+    "scene_0091"
+  ],
+  "mode_mix": {
+    "clean": 4,
+    "mild": 2,
+    "severe": 1
+  },
+  "custom": [
+    {
+      "noise_snr_db": 30.0,
+      "jitter_ps": 20.0,
+      "gain_jitter": 0.02,
+      "dropout": 0.01,
+      "count": 2
+    }
+  ],
+  "n_samples": 72,
+  "contains_simulated_scene": false,
+  "simulated_scene_used": [],
+  "simulate_used": 0,
+  "data_is_default": false
+}

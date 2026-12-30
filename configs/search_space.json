@@ -1,0 +1,52 @@
+{
+  "objective": "v6: single-target clean val localization error (4 materials x 3 scenes); score = macro_mean + 0.3*worst_material, 2 seeds [20261229, 20261230]",
+  "search_space": {
+    "lr": [
+      0.0003,
+      0.001,
+      0.003
+    ],
+    "d_model": [
+      16,
+      32,
+      48
+    ],
+    "n_layers": [
+      1,
+      2
+    ],
+    "n_heads": [
+      2,
+      4
+    ],
+    "d_ff": [
+      64,
+      128,
+      256
+    ],
+    "dropout": [
+      0.0,
+      0.1
+    ],
+    "loss_w": [
+      0.02,
+      0.1
+    ],
+    "epochs": [
+      10,
+      20,
+      30
+    ]
+  },
+  "budget": {
+    "max_actions": 18,
+    "max_train_trials": 6,
+    "max_simulate": 1,
+    "max_minutes": 40
+  },
+  "fixed": {
+    "batch_size": 16,
+    "optimizer": "Adam",
+    "weight_decay": 0.0001
+  }
+}

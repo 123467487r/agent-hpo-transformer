@@ -1,0 +1,208 @@
+{
+  "objective": "clean_loc_err_cm (6 clean val samples, mean over seeds [20261229,20261230]; lower is better)",
+  "best_trial": 5,
+  "best_hpo": {
+    "lr": 0.003,
+    "d_model": 48,
+    "n_layers": 2,
+    "n_heads": 4,
+    "d_ff": 256,
+    "dropout": 0.0,
+    "loss_w": 0.02,
+    "epochs": 30
+  },
+  "best_data_hash": "f22f42484b1e",
+  "best_clean_loc_err_cm_mean": 3.5692,
+  "best_clean_loc_err_cm_std": 0.0766,
+  "best_clean_val_loss_mean": 1.012778,
+  "best_clean_val_loss_std": 0.002693,
+  "baseline": {
+    "hpo": {
+      "lr": 0.001,
+      "d_model": 32,
+      "n_layers": 2,
+      "n_heads": 4,
+      "d_ff": 128,
+      "dropout": 0.0,
+      "loss_w": 0.02,
+      "epochs": 30
+    },
+    "data_hash": "eccaa51df9a0",
+    "clean_loc_err_cm_mean": 3.9683,
+    "clean_loc_err_cm_std": 0.0,
+    "clean_val_loss_mean": 1.011512,
+    "clean_val_loss_std": 0.00179,
+    "mixed_val_loss_mean": 1.215075
+  },
+  "trials_run": 6,
+  "actions_used": 18,
+  "action_counts": {
+    "AUGMENT": 2,
+    "TRAIN_EVAL": 6,
+    "DIAGNOSE": 5,
+    "SET_HPO": 3,
+    "SELECT_DATA": 2
+  },
+  "duplicate_rejections": 0,
+  "retries": 7,
+  "fallbacks": 3,
+  "data_action_used": true,
+  "sim_used": 0,
+  "sim_candidates": [
+    {
+      "scene_id": "scene_0002",
+      "wall_material": "gypsum",
+      "wall_thickness_m": 0.104,
+      "n_targets": 1,
+      "split": "train",
+      "wall_config": "gypsum_10cm"
+    },
+    {
+      "scene_id": "scene_0003",
+      "wall_material": "gypsum",
+      "wall_thickness_m": 0.104,
+      "n_targets": 1,
+      "split": "train",
+      "wall_config": "gypsum_10cm"
+    },
+    {
+      "scene_id": "scene_0050",
+      "wall_material": "plywood",
+      "wall_thickness_m": 0.104,
+      "n_targets": 1,
+      "split": "train",
+      "wall_config": "plywood_10cm"
+    },
+    {
+      "scene_id": "scene_0051",
+      "wall_material": "plywood",
+      "wall_thickness_m": 0.104,
+      "n_targets": 1,
+      "split": "train",
+      "wall_config": "plywood_10cm"
+    },
+    {
+      "scene_id": "scene_0098",
+      "wall_material": "brick",
+      "wall_thickness_m": 0.104,
+      "n_targets": 1,
+      "split": "train",
+      "wall_config": "brick_10cm"
+    },
+    {
+      "scene_id": "scene_0099",
+      "wall_material": "brick",
+      "wall_thickness_m": 0.104,
+      "n_targets": 1,
+      "split": "train",
+      "wall_config": "brick_10cm"
+    }
+  ],
+  "stop_reason": "max_actions",
+  "llm_available": true,
+  "llm_used": true,
+  "llm_calls": 25,
+  "llm_errors": 0,
+  "device": "cuda",
+  "total_elapsed_s": 765.9,
+  "test_v1_clean_eval": {
+    "best_v4": {
+      "per_seed": {
+        "20261229": {
+          "mean_cm": 4.62,
+          "std_cm": 1.54,
+          "n": 9
+        },
+        "20261230": {
+          "mean_cm": 4.45,
+          "std_cm": 1.56,
+          "n": 9
+        }
+      },
+      "seed_mean_cm": 4.54,
+      "seed_std_cm": 0.12,
+      "clean_loc_err_cm": [
+        3.623333333333333,
+        3.515
+      ],
+      "clean_val_loss": [
+        1.0108739137649536,
+        1.014682650566101
+      ],
+      "config": {
+        "hpo": {
+          "lr": 0.003,
+          "d_model": 48,
+          "n_layers": 2,
+          "n_heads": 4,
+          "d_ff": 256,
+          "dropout": 0.0,
+          "loss_w": 0.02,
+          "epochs": 30
+        },
+        "data_hash": "f22f42484b1e",
+        "clean_loc_err_cm": [
+          3.623333333333333,
+          3.515
+        ],
+        "clean_val_loss": [
+          1.0108739137649536,
+          1.014682650566101
+        ],
+        "mixed_val_loss": [
+          1.2031718889872234,
+          1.2065509557724
+        ]
+      }
+    },
+    "baseline": {
+      "per_seed": {
+        "20261229": {
+          "mean_cm": 4.43,
+          "std_cm": 1.94,
+          "n": 9
+        },
+        "20261230": {
+          "mean_cm": 4.54,
+          "std_cm": 2.04,
+          "n": 9
+        }
+      },
+      "seed_mean_cm": 4.48,
+      "seed_std_cm": 0.08,
+      "clean_loc_err_cm": [
+        3.9683333333333333,
+        3.9683333333333333
+      ],
+      "clean_val_loss": [
+        1.0102468729019165,
+        1.0127780437469482
+      ],
+      "config": {
+        "hpo": {
+          "lr": 0.001,
+          "d_model": 32,
+          "n_layers": 2,
+          "n_heads": 4,
+          "d_ff": 128,
+          "dropout": 0.0,
+          "loss_w": 0.02,
+          "epochs": 30
+        },
+        "data_hash": "eccaa51df9a0",
+        "clean_loc_err_cm": [
+          3.9683333333333333,
+          3.9683333333333333
+        ],
+        "clean_val_loss": [
+          1.0102468729019165,
+          1.0127780437469482
+        ],
+        "mixed_val_loss": [
+          1.2164018948872883,
+          1.2137488921483357
+        ]
+      }
+    }
+  }
+}
