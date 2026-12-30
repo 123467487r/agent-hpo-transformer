@@ -229,7 +229,7 @@ def _loc_stats_clean(loc_recs):
             "worst_mat_err_cm": worst_val, "score": float(score)}
 
 
-def _train_seed_diag_v6(hpo, train_samples, val_all, val_clean, val_clean_loc,
+def _train_seed_diag_v6(hpo, train_samples, val_all, val_clean, val_all_loc, val_clean_loc,
                         double_diag_loc, device, seed):
     """Train one seed; select best epoch by score = macro_mean + 0.3*max_material_err.
 
@@ -665,7 +665,7 @@ class HPOAgentV6:
         outs = []
         for seed in SEEDS:
             o = _train_seed_diag_v6(hpo, samples, self.val_all, self.val_clean,
-                                    self.val_clean_loc, self.val_double_loc, self.device, seed)
+                                    self.val_all_loc, self.val_clean_loc, self.val_double_loc, self.device, seed)
             with (self.logs_dir / f"{tag}_seed{seed}.csv").open("w", newline="", encoding="utf-8-sig") as f:
                 wr = csv.DictWriter(f, fieldnames=["epoch", "train_loss", "clean_val_loss", "clean_loc_err_cm",
                                                    "clean_macro_mean_cm", "clean_score", "worst_mat_err_cm"])
@@ -1636,7 +1636,7 @@ class HPOAgentV6:
             outs = []
             for seed in SEEDS:
                 o = _train_seed_diag_v6(hpo, samples, self.val_all, self.val_clean,
-                                        self.val_clean_loc, self.val_double_loc, self.device, seed)
+                                        self.val_all_loc, self.val_clean_loc, self.val_double_loc, self.device, seed)
                 with (self.logs_dir / f"final_{label}_seed{seed}.csv").open("w", newline="", encoding="utf-8-sig") as f:
                     wr = csv.DictWriter(f, fieldnames=["epoch", "train_loss", "clean_val_loss",
                                                        "clean_loc_err_cm", "clean_macro_mean_cm",

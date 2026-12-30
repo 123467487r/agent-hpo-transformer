@@ -5,7 +5,7 @@
 - 来源：同济大学《人工智能与数学》期末大作业 · 毕业设计子项目（陈习亮）
 - 最新版本：**v6**（单目标 clean val 对齐、墙材宏平均 + 0.3×最差墙材、重复动作不耗步、仿真场景自动入配方）；v1–v5 结果快照在 `results/`，v6 目录为其运行中/完成后的快照
 - 演进：v1 单动作超参 → v2 clean_val_loss + 随机对照 → v3 多动作（数据/增强/仿真/诊断）→ v4 clean 定位误差 + 重复不耗步 → v5 分层 val + 缓存 768 → v6 单目标 val + 宏平均/最差墙材 + 仿真入配方
-- 打包时间：2026-12-30 14:07
+- 打包时间：2026-12-31 00:31
 
 ## 1. 这个项目在做什么
 
@@ -24,6 +24,7 @@ agent-hpo-transformer/
 ├─ configs/               搜索空间 JSON + 各版本 best_config
 ├─ prompts/               给 Claude 窗口执行的各版本任务提示词
 ├─ docs/architecture.md   v6 模块分工与一次运行的数据流
+├─ ppt/                   期末汇报 PPT：main.tex / main.pdf / theme/ / figs/ / config.md / 原理问答.md
 └─ results/               各版本结果快照（README、trials、曲线、测试评估、日志）
 ```
 

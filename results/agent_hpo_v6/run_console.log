@@ -5,3 +5,21 @@ building 1 cm clean/mild/severe validation J maps for localization error ...
 building 1 cm clean J maps for 4 double-target diagnostic scenes ...
 val_all=36 val_clean=12 val_all_loc=36 val_clean_loc=12 val_double_diag=4
 baseline reference ...
+baseline score=29.3193 ¡À 3.6567 macro=18.3083 plain=18.3083 worst=gypsum:36.7033 cm clean_val=1.151055 mixed=1.285487 double_diag=5.7637 elapsed=52.3s
+action 1: SIMULATE_SCENE source=llm ok=True err=None attempts=1 trials=0 actions=1 elapsed=735.0s
+action 2: TRAIN_EVAL source=llm ok=True err=None attempts=1 trials=1 actions=2 elapsed=788.2s
+action 3: DIAGNOSE source=llm ok=True err=None attempts=1 trials=1 actions=3 elapsed=789.6s
+action 4: AUGMENT source=llm ok=True err=None attempts=1 trials=1 actions=4 elapsed=791.5s
+action 5: TRAIN_EVAL source=llm ok=True err=None attempts=1 trials=2 actions=5 elapsed=885.6s
+action 6: DIAGNOSE source=llm ok=True err=None attempts=1 trials=2 actions=6 elapsed=887.4s
+action 7: SET_HPO source=llm ok=True err=None attempts=1 trials=2 actions=7 elapsed=889.3s
+action 8: TRAIN_EVAL source=llm ok=True err=None attempts=1 trials=3 actions=8 elapsed=949.5s
+action 9: DIAGNOSE source=llm ok=True err=None attempts=1 trials=3 actions=9 elapsed=950.7s
+action 10: AUGMENT source=llm ok=True err=None attempts=2 trials=3 actions=10 elapsed=954.4s
+action 11: TRAIN_EVAL source=llm ok=True err=None attempts=1 trials=4 actions=11 elapsed=1078.7s
+final test_v1 clean evaluation ...
+test_v1 clean best_v6: 4.45 ¡À 0.09 cm {'20261229': {'mean_cm': 4.38, 'std_cm': 1.61, 'n': 9}, '20261230': {'mean_cm': 4.51, 'std_cm': 1.69, 'n': 9}} per_mat={'brick': 3.65, 'concrete': 5.59, 'gypsum': 4.11}
+val12 best_v6: score=27.1397 macro=17.2617 worst=gypsum:32.9267 mat={'gypsum': 32.92666666666666, 'plywood': 27.798333333333336, 'brick': 4.4383333333333335, 'concrete': 3.8833333333333337} double_diag=5.668749999999999
+test_v1 clean baseline: 4.58 ¡À 0.13 cm {'20261229': {'mean_cm': 4.68, 'std_cm': 1.77, 'n': 9}, '20261230': {'mean_cm': 4.49, 'std_cm': 1.7, 'n': 9}} per_mat={'brick': 3.75, 'concrete': 5.75, 'gypsum': 4.25}
+val12 baseline: score=29.3193 macro=18.3083 worst=gypsum:36.7033 mat={'gypsum': 36.70333333333333, 'plywood': 28.436666666666667, 'brick': 4.273333333333333, 'concrete': 3.8200000000000003} double_diag=5.76375
+done: actions=11 trials=4 sim_used=1 best_score=27.1397 best_macro=17.2617 best_plain=17.2617 worst=32.9267 baseline_score=29.3193 llm_calls=12 llm_errors=0 total=1234.3s

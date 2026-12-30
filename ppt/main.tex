@@ -1,0 +1,524 @@
+%% main.tex
+%% 人工智能与数学 期末汇报（逐页制作中）
+%% 模板：Tongji-Beamer（同济大学 Beamer 主题，TJ-CSCCG）
+%% 编译：xelatex main.tex（运行两次）
+
+\documentclass[aspectratio=169]{ctexbeamer}
+
+% 让 \usetheme{tongji} 在 theme/ 子目录中寻找 .sty
+\makeatletter
+\def\input@path{{theme/}}
+\makeatother
+
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+
+\usetheme{tongji}
+\setbeamertemplate{navigation symbols}{}   % 去掉右下角导航按钮
+
+% 校徽（来自 Tongji-Beamer/figure/logo.pdf）
+\logo{\includegraphics[height=1.4cm]{theme/logo.pdf}\hspace{0.2cm}}
+
+% ============================================================
+% 封面信息
+% ============================================================
+\title[无监督优化 Agent]{大语言模型驱动的无监督优化 Agent}
+\subtitle{以穿墙雷达自聚焦参数整定为例}
+\author[陈习亮]{陈习亮\quad 2352564}
+\institute[同济大学数学科学学院]{同济大学\ 数学科学学院\\  https://github.com/123467487r/agent-hpo-transformer}
+\date{2026 年 12 月}
+
+% ============================================================
+% 正文
+% ============================================================
+\begin{document}
+
+% ---- 第 1 页：封面 ----
+\begin{frame}
+    \titlepage
+\end{frame}
+
+% ---- 第 2 页：引子——从图论探索到无监督调参 ----
+\begin{frame}{从图论探索到无监督优化：同一循环}
+    \vspace{-3mm}
+    \begin{columns}[T,onlytextwidth]
+        \column{0.475\textwidth}
+        \begin{block}{期中前：Agent 尝试研究图论}
+            \scriptsize\raggedright
+            LLM + Python 工具循环：\\
+            LLM 选动作，Python 枚举/检验。\\[1pt]
+            \begin{itemize}\setlength{\itemsep}{0pt}\setlength{\parsep}{0pt}
+                \item 枚举小图，找定理的\textbf{反例}
+                \item 数值实验，猜测并检验\textbf{图论不等式}
+                \item \textbf{猜想—证明—反驳}：写稿再找漏洞
+            \end{itemize}
+        \end{block}
+
+        \column{0.035\textwidth}
+        \centering
+        \vspace{0.75cm}
+        {\color{TJPurple}\large$\Rightarrow$}
+
+        \column{0.48\textwidth}
+        \begin{block}{现在：无监督优化}
+            \scriptsize\raggedright
+            没有真值标签：用可计算分数 $J$ 当代理目标，调 $\theta$ 使 $J$ 最好；低分只是\textbf{启发式反馈}。\\[0pt]
+            \vspace{1.2mm}
+            {\centering\large
+            $\displaystyle \theta^{*}=\arg\max_{\theta} J(\theta)$\par}
+            \vspace{1.0mm}
+            {\scriptsize\textbf{读法}：在候选 $\theta$ 中找使 $J$ 最大的 $\theta$；$J$ 是任意可计算的无监督目标。LLM 据分数\textbf{选下一步动作}。}
+        \end{block}
+    \end{columns}
+
+    \vspace{1.8mm}
+    \centering
+    \scriptsize
+    \setlength{\tabcolsep}{3.5pt}
+    \renewcommand{\arraystretch}{1.04}
+    \begin{tabular}{@{}p{1.65cm}p{5.3cm}p{6.35cm}@{}}
+        \toprule
+        \textbf{环节} & \textbf{图论探索} & \textbf{无监督优化} \\
+        \midrule
+        \textbf{候选} & 一个数学猜想 / 命题 & 一个待调参数 / 方案 $\theta$ \\
+        \textbf{自动验证} & 枚举 / 构造小图，检查是否成立 & 计算无监督分数 $J(\theta)$（自动、无需标签） \\
+        \textbf{反馈与迭代} & 找到反例 $\to$ 推翻或修正 & 分数低 $\to$ 换候选 / 继续搜索 \\
+        \bottomrule
+    \end{tabular}
+
+    \vspace{0.8mm}
+    {\scriptsize\textbf{同}：候选 $\to$ 自动验证 $\to$ 按反馈迭代；\quad
+    \textbf{异}：图论是确定性证伪，无监督优化是启发式负反馈。}
+
+    \vspace{1mm}
+    \fcolorbox{TJPurple}{TJPurple!5}{\parbox{0.74\textwidth}{\centering
+        \footnotesize 同样的循环搬到毕设：更贴近实际、可量化、可自动验证。}}
+\end{frame}
+
+% ---- 第 3 页：应用场景——穿墙雷达的电磁学原理 ----
+\begin{frame}{从一个简单电磁学问题出发：雷达测距}
+    \setbeamerfont{block title}{size=\small}
+    \vspace{-2mm}
+    \begin{columns}[T,onlytextwidth]
+        \column{0.52\textwidth}
+        \begin{block}{两种情况}
+            \footnotesize\raggedright
+            \textbf{1. 无遮挡：雷达测距}\par\vspace{0.2mm}
+            {\scriptsize\textcolor{TJPurple}{应用：汽车雷达（测车距）、武器雷达（测目标距离）}}\par\vspace{0.3mm}
+            发射脉冲，遇目标反射；回波往返时延 $\tau$ 得：\par\vspace{-0.3mm}
+            {\centering $\displaystyle d=\frac{c\tau}{2}$\par}\vspace{0.7mm}
+            \textbf{2. 有遮挡：穿墙雷达}\par\vspace{0.2mm}
+            {\scriptsize\textcolor{TJPurple}{应用：穿墙雷达（隔墙探测墙后目标）}}\par\vspace{0.3mm}
+            墙内波速 $v=c/\sqrt{\varepsilon_r}$；穿过厚 $d$ 的墙多出延迟：\par\vspace{-0.3mm}
+            {\centering $\displaystyle \Delta t=\frac{2(\sqrt{\varepsilon_r}-1)d}{c}$\par}\vspace{0.5mm}
+            $\varepsilon_r,d$ 未知 → $\Delta t$ 未知。\par\vspace{0.6mm}
+            斜入射会\textbf{折射}（Snell：墙内更慢，向法线靠拢）；\par
+            垂直入射不偏折。
+        \end{block}
+
+        \column{0.45\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{figs/fig02_g2-1_propagation_path.png}\\[1mm]
+        {\scriptsize 图源：文献图 2.1（有裁剪）}
+    \end{columns}
+
+    \vspace{1.8mm}
+    \centering
+    \fcolorbox{TJPurple}{TJPurple!5}{\parbox{0.74\textwidth}{\centering
+        \footnotesize 有墙遮挡情况更复杂，无监督优化agent大有可为。}}
+\end{frame}
+
+% ---- 第 4 页：隔墙探测——墙带来了哪些误差 ----
+\begin{frame}{隔墙探测：墙带来了哪些误差}
+    \setbeamerfont{block title}{size=\small}
+    \vspace{-2mm}
+    {\footnotesize\textcolor{TJPurple}{\textbf{应用：}灾害救援、反恐营救、震后搜救、城区巷战}}\par
+    \vspace{0.8mm}
+    \begin{columns}[T,onlytextwidth]
+        \column{0.56\textwidth}
+        \begin{block}{墙带来的四类误差}
+            \fontsize{7.7}{10.5}\selectfont\ziju{0.015}\raggedright
+            \textbf{1. 延迟误差}：墙内变慢，回波变晚；按空气光速测距多算 $\Delta R=\dfrac{c\Delta t}{2}=(\sqrt{\varepsilon_r}-1)d$。例：$d=0.2$ m、$\varepsilon_r=6$ → $\Delta t\approx1.93$ ns，多算约 $0.29$ m。\par\vspace{0.7mm}
+            \textbf{2. 折射 / 路径弯曲}：斜入射时墙界面折射（Snell，向法线靠拢），路径分段弯曲；单一“垂直延迟”补不干净，目标位置偏移。\par\vspace{0.7mm}
+            \textbf{3. 墙杂波掩盖弱目标}：前后墙表面强反射、直达波远强于墙后目标回波，弱目标易被条带淹没。\par\vspace{0.7mm}
+            \textbf{4. 墙内衰减}：介质损耗让回波变弱（湿墙更重），SNR 降低，检测与打分更不稳。
+        \end{block}
+
+        \column{0.41\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{figs/fig10_g2-18_radar_2d_system_scene_cn.png}\\[0.6mm]
+        \includegraphics[width=\linewidth]{figs/fig11_g2-19_radar_2d_detection_cn.png}\\[0.3mm]
+        {\scriptsize 来源：文献图 2.18、2.19（裁剪）}
+    \end{columns}
+
+    \vspace{1.0mm}
+    \centering
+    \fcolorbox{TJPurple}{TJPurple!5}{\parbox{0.74\textwidth}{\centering
+        \footnotesize 墙参数未知、误差耦合：手工难精确补偿。}}
+\end{frame}
+
+% ---- 第 5 页：仿真软件 gprMax 与 B-scan ----
+\begin{frame}{仿真软件 gprMax(电磁学界的 matlab)}
+    \setbeamerfont{block title}{size=\small}
+    \vspace{-2.5mm}
+    \begin{columns}[T,onlytextwidth]
+        \column{0.315\textwidth}
+        \begin{block}{gprMax：FDTD 电磁仿真}
+            \scriptsize\raggedright
+            开源 FDTD 软件：设置墙/目标/天线 → 解 Maxwell 方程 → 输出回波。
+        \end{block}
+        \column{0.02\textwidth}
+        \column{0.315\textwidth}
+        \begin{block}{B-scan：多道 A-scan 排队}
+            \scriptsize\raggedright
+            墙反射成条带，点目标成双曲线；减去 background 得 \texttt{diff}。
+        \end{block}
+        \column{0.02\textwidth}
+        \column{0.315\textwidth}
+        \begin{block}{传统算法：BP（后向投影）}
+            \scriptsize\raggedright
+            对每个像素按 Tx→像素→Rx 走时，把各道回波值叠加回像素。
+        \end{block}
+    \end{columns}
+
+    \vspace{1.8mm}
+    \centering
+    \begin{columns}[T,onlytextwidth]
+        \column{0.315\textwidth}
+        \centering
+        \includegraphics[height=2.6cm]{figs/p5_scene3d.png}\\[0.2mm]
+        {\scriptsize (a) 三维示意（紫点：天线扫描线）}
+
+        \column{0.02\textwidth}
+        \column{0.315\textwidth}
+        \centering
+        \includegraphics[height=2.6cm]{figs/p5_ascan.png}\\[0.2mm]
+        {\scriptsize (b) A-scan（第 11 道，raw scene）}
+
+        \column{0.02\textwidth}
+        \column{0.315\textwidth}
+        \centering
+        \includegraphics[height=2.6cm]{figs/p5_bscan.png}\\[0.2mm]
+        {\scriptsize (c) B-scan（raw scene）}
+    \end{columns}
+\end{frame}
+
+% ---- 第 6 页：传统成像算法——BP（后向投影） ----
+\begin{frame}{传统成像算法：BP（后向投影）}
+    \setbeamerfont{block title}{size=\small}
+    \vspace{-5mm}
+    \begin{columns}[T,onlytextwidth]
+        \column{0.54\textwidth}
+        \begin{block}{BP 后向投影：基本做法}
+            \fontsize{7.2}{10.0}\selectfont\ziju{0.02}\raggedright
+            设第 $i$ 道 A-scan 为 $s_i(t)$。对像素 $p$，计算波从 Tx 经 $p$ 到 Rx 的双程走时 $\tau_i(p)$，将各道该时刻的幅度相加得：\par\vspace{-0.5mm}
+            {\centering $\displaystyle I(p)=\sum_{i=1}^{N}s_i\bigl(\tau_i(p)\bigr)$\par}\vspace{0.3mm}
+            目标在 $p$ 时各道回波都在 $\tau_i(p)$ 附近，叠加值大；否则小。几何上，走时为同一常数的点组成以 Tx、Rx 为焦点的椭圆，多道椭圆的公共交点即目标。\par\vspace{0.6mm}
+            \textbf{墙的补偿}：BP 只按走时叠加，墙的影响体现在 $\tau_i(p)$ 中：墙位置、厚度 $d$、介电常数 $\varepsilon_r$ 已知时，路径按空气—墙—空气分段，墙内波速 $c/\sqrt{\varepsilon_r}$，折射点由 Snell 定律确定，$\tau_i(p)$ 同时含延迟与折射；按空气直线算则椭圆位置偏移，目标不能正确聚焦。\par\vspace{0.6mm}
+            \textbf{局限}：逐像素逐道算走时并插值，计算量较大；且依赖已知墙参数，未知时这套补偿不能直接使用。
+        \end{block}
+
+        \column{0.42\textwidth}
+        \centering
+        \includegraphics[width=0.94\linewidth]{figs/p6_bp_mean_snell_known.png}\\[0.4mm]
+        {\scriptsize 已知墙 Snell BP（均值相减预处理）\\
+        \texttt{v1 scene\_0001}\\
+        青十字：真实前表面；绿圈：成像峰}
+    \end{columns}
+\end{frame}
+
+% ---- 第 7 页：真实墙体的误差与应对 ----
+\begin{frame}{真实墙体的误差与应对}
+    \setbeamerfont{block title}{size=\small}
+    \vspace{-4mm}
+    \begin{columns}[T,onlytextwidth]
+        \column{0.56\textwidth}
+        \begin{block}{真实墙体的四类误差}
+            \fontsize{7.2}{10.0}\selectfont\ziju{0.02}\raggedright
+            \textbf{墙体结构不理想}：真实墙并非均匀平板，存在粗糙面、非均匀介质、钢筋网、门窗开口等（v2a/v2b/v2c/v3 数据）。\par\vspace{0.5mm}
+            \textbf{墙参数 OOD / 未知}：湿混凝土 $\varepsilon_r=8$、墙厚 0.40 m 等超出假设范围；$\varepsilon_r,d$ 变化会同时改变延迟、折射和衰减。\par\vspace{0.5mm}
+            \textbf{低 SNR + 时间抖动 + 坏道}：SNR 30/20/10 dB；时间抖动 20/50/100 ps；增益抖动 5\%/10\%；坏道 5\%/10\%。\par\vspace{0.5mm}
+            \textbf{多径与强杂波}：直达波、墙前后表面的多次反射以及家具/钢筋散射，会抬高旁瓣、淹没弱目标。
+        \end{block}
+        \vspace{0.8mm}
+        \begin{block}{应对思路}
+            \fontsize{7.2}{10.0}\selectfont\ziju{0.02}\raggedright
+            \textbf{延迟补偿}：估计墙造成的整体时延 $\delta$，成像前扣除。\par
+            \textbf{杂波抑制}：多道均值相减、背景相减、RPCA 等预处理。\par
+            \textbf{鲁棒打分}：多个聚焦指标/准则并用，不依赖单一指标。\par
+            \textbf{自适应调参}：由 Agent 根据回波与分数自动选预处理、成像方法和延迟参数。
+        \end{block}
+
+        \column{0.42\textwidth}
+        \centering
+        \includegraphics[width=0.96\linewidth]{figs/p7_snr10_diff.png}\\[0.4mm]
+        {\scriptsize SNR = 10 dB：噪声 $\sigma\approx44.2$\\
+        目标峰值 $\approx43.8$\\
+        黄虚线圈出 T1 双曲线区域\\
+        该区域已被噪声淹没}
+    \end{columns}
+\end{frame}
+
+% ---- 第 8 页：从 CNN 到自注意力 ----
+\begin{frame}{从 CNN 到自注意力}
+    \setbeamerfont{block title}{size=\small}
+    \vspace{-4mm}
+    \begin{columns}[T,onlytextwidth]
+        \column{0.54\textwidth}
+        \begin{block}{雷达探测：从图像到自注意力}
+            \scriptsize\raggedright
+            \textbf{图像视角}：B-scan 是横轴为天线位置、纵轴为时间（或等效深度）的二维图像，偏移结果是 $x$–$y$ 平面的图像。目标双曲线（或亮斑）、墙反射条带、旁瓣和噪声都是图像中的二维结构，因此检测、定位与去噪都可以当作图像处理问题。\par\vspace{0.5mm}
+            \textbf{CNN}：卷积核只在局部窗口上运算，适合提取双曲线弧段、条带边缘等局部特征；权值共享使同一特征在任何位置都能被检测，参数也更少；多层堆叠可扩大感受野。\par\vspace{0.5mm}
+            \textbf{自注意力}：把图像切成 patch 作为 token，每个 token 与其余所有 token 计算权重：\par\vspace{-0.6mm}
+            {\centering $\displaystyle \mathrm{Attn}(Q,K,V)=\mathrm{softmax}\!\left(\frac{QK^{T}}{\sqrt{d_k}}\right)V$\par}\vspace{0.2mm}
+            输出是全部位置 value 的加权和。双曲线两翼相距较远、墙杂波遍布整图，自注意力一层即可建立长程联系；位置编码保留坐标，多头可关注不同关系。\par\vspace{0.5mm}
+            \textbf{局限}：自注意力缺少局部先验、对数据量敏感；小样本时应使用小模型、数据增强和 patch 级监督，或采用 CNN 与注意力混合结构。
+        \end{block}
+
+        \column{0.42\textwidth}
+        \centering
+        \includegraphics[width=0.94\linewidth]{figs/p8_flow.png}\\[0.4mm]
+        {\scriptsize 流程示意：B-scan → patch → 自注意力 → 热图\\
+        （注意力矩阵为示意，非模型输出）}
+    \end{columns}
+\end{frame}
+
+% ---- 第 9 页：Transformer 权重头架构（具体实现与标准部件对应） ----
+\begin{frame}{Transformer 权重头架构}
+    \setbeamerfont{block title}{size=\small}
+    \vspace{-5mm}
+    \begin{columns}[T,onlytextwidth]
+        \column{0.55\textwidth}
+        \centering
+        \includegraphics[width=0.82\linewidth]{figs/p9_arch.png}\\[0.4mm]
+        \raggedright
+        \begin{block}{标准 Transformer 部件 → 本模型实现}
+            {\fontsize{6.9}{8.8}\selectfont\ziju{0.01}
+            \setlength{\tabcolsep}{2pt}
+            \begin{tabular}{@{}>{\raggedright\arraybackslash}p{2.05cm}>{\raggedright\arraybackslash}p{4.7cm}@{}}
+                \toprule
+                \textbf{标准部件} & \textbf{本模型的实现} \\
+                \midrule
+                输入与嵌入 & 60 道回波、每道 12 维特征；Linear 12→32 \\
+                位置编码 & 正弦位置编码（60×32，固定不训练） \\
+                多头自注意力 & 4 头，$d_k=8$；Q/K/V/O 为线性层 \\
+                残差/LN/FFN & 2 层 Pre-LN；FFN 32→128→32，GELU \\
+                输出头 & 每道 Linear 32→1 → logit → $w_i=1+0.5\tanh$ \\
+                任务输出 & 加权 BP：$I(x,d)=\sum_i w_i J_i(x,d)$ \\
+                \bottomrule
+            \end{tabular}}
+        \end{block}
+
+        \column{0.43\textwidth}
+        \centering
+        \includegraphics[width=0.97\linewidth]{figs/p9_attention_relative.png}\\[0.4mm]
+        {\scriptsize 自注意力热力图（最后一层，4 头）\\
+        色标：相对均匀倍数 $60\times A$（1=均匀）\\
+        训练：v1\_full 48/12；32 场景×6=192 样本\\
+        25,729 参数；Adam 60 epochs；best val 1.2071}
+    \end{columns}
+\end{frame}
+
+% ---- 第 10 页：遇到的问题与思考 ----
+\begin{frame}{遇到的问题与思考}
+    \setbeamerfont{block title}{size=\small}
+    \vspace{-4mm}
+    \begin{columns}[T,onlytextwidth]
+        \column{0.55\textwidth}
+        \begin{block}{Transformer 权重头的问题与反思}
+            \fontsize{7.2}{10.0}\selectfont\ziju{0.02}\raggedright
+            \textbf{现象}：权重头只在 clean 略优于固定权重（v1 4.08 vs 4.59 cm，OOD 2.86 vs 3.54 cm）；mild/severe 不稳，v3 复杂墙无改善（约 100 vs 85 cm）；val\_loss 仅从 1.2132 降到 1.2071。\par\vspace{0.6mm}
+            \textbf{可能原因 1：数据规模不够}：v1\_full 48 train / 12 val，进入损失的只有 32 个有目标 train 场景（16 单 + 16 双），clean/mild/severe 各 2 个，共 192 个训练样本，对 Transformer 偏少。\par\vspace{0.6mm}
+            \textbf{可能原因 2：仿真数据不够好}：数据来自 gprMax 2D 仿真，墙体是理想平板，扰动（clean/mild/severe）也是人为加上的，与真实墙体和真实噪声仍有差距。\par\vspace{0.6mm}
+            \textbf{可能原因 3：超参数初始设置不对}：学习率 $10^{-3}$、batch 16、$d=32$、2 层 4 头、损失权重 0.02 等都是一开始手工定的；效果不好时很难判断是数据问题还是超参问题。\par\vspace{0.6mm}
+            \textbf{可能原因 4：验证成本高}：每改一次结构或超参数，都要重新训练 60 epochs，再在 v1、v3、OOD 上评估并人工看指标，比较消耗精力。
+        \end{block}
+
+        \column{0.42\textwidth}
+        \centering
+        \vspace{1mm}
+        \includegraphics[width=0.96\linewidth]{figs/p9_transformer_weights_bar.png}\\[0.4mm]
+        {\scriptsize 手写 Transformer 权重头 vs 固定权重 / MLP\\
+        clean 略优；mild/severe 不稳；v3 无改善}
+    \end{columns}
+
+    \vspace{0.2mm}
+    \centering
+    \fcolorbox{TJPurple}{TJPurple!5}{\parbox{0.80\textwidth}{\centering
+        \footnotesize 由此想到：做一个无监督优化 Agent，自动试参数、自动评价。}}
+\end{frame}
+
+% ---- 第 11 页：无监督优化 Agent——方案设计（v3） ----
+\begin{frame}{无监督优化 Agent：方案设计}
+    \setbeamerfont{block title}{size=\small}
+    \vspace{-5mm}
+    \begin{columns}[T,onlytextwidth]
+        \column{0.56\textwidth}
+        \begin{block}{Agent 能做什么（7 类动作）}
+            \fontsize{7.2}{10.0}\selectfont\ziju{0.02}\raggedright
+            \textbf{数据类}\par
+            \textbf{SELECT\_DATA}：按墙材/厚度/目标数筛选训练场景，不得选验证场景。\par
+            \textbf{AUGMENT}：设定 clean/mild/severe 配比，或自定义扰动（噪声、抖动、增益、坏道），现场生成训练样本。\par
+            \textbf{SIMULATE\_SCENE}：从候选池选 1 个未仿真场景，调用 gprMax 生成新数据。\par\vspace{0.4mm}
+            \textbf{模型类}\par
+            \textbf{SET\_HPO}：设置学习率、$d_\text{model}$、层数、头数、FFN、dropout、loss 权重、epochs。\par
+            \textbf{TRAIN\_EVAL}：用当前数据配方和超参训练、验证，计 1 次 trial。\par\vspace{0.4mm}
+            \textbf{诊断与结束}\par
+            \textbf{DIAGNOSE}：返回 train--val gap、分档/分墙材/单双目标 val\_loss、loss 分量。\par
+            \textbf{STOP}：停止并输出最优数据配方 + 模型配置。
+        \end{block}
+
+        \column{0.38\textwidth}
+        \begin{block}{目标、闭环与约束}
+            \fontsize{7.2}{10.0}\selectfont\ziju{0.02}\raggedright
+            \textbf{目标}：clean 验证集 val\_loss（6 样本，2 seeds 均值）；test 只在最后评估。\par\vspace{0.4mm}
+            \textbf{闭环}：LLM 看历史/诊断/记忆/预算选动作，工具层执行回写。\par\vspace{0.4mm}
+            \textbf{记忆}：存各 trial 配方、超参、分数与 keep/discard，避免重复。\par\vspace{0.4mm}
+            \textbf{预算}：$\le$12 步、6 次 TRAIN\_EVAL、1 次 SIMULATE\_SCENE、$\le$40 分钟。\par\vspace{0.4mm}
+            \textbf{超参}：lr 3e-4/1e-3/3e-3；$d_\text{model}$ 16/32/48；层 1/2；头 2/4；FFN 64/128/256；dropout 0/0.1；loss\_w 0.02/0.1；epochs 10/20/30。\par\vspace{0.4mm}
+            \textbf{护栏}：白名单 + JSON 校验/裁剪 + 无 key 回退规则策略 + 固定 seed + 日志。
+        \end{block}
+    \end{columns}
+\end{frame}
+
+% ---- 第 12 页：Agent 的结构 ----
+\begin{frame}{Agent 的结构}
+    \setbeamerfont{block title}{size=\small}
+    \vspace{-5mm}
+    \begin{columns}[T,onlytextwidth]
+        \column{0.55\textwidth}
+        \begin{block}{仓库结构（GitHub 打包版）}
+            {\fontsize{6.8}{8.8}\selectfont\ziju{0.01}\raggedright
+            \texttt{agent-hpo-transformer/}\par
+            \texttt{|--} README.md / requirements.txt / .gitignore\par
+            \texttt{|-- src/} \quad 主程序与支撑模块\par
+            \texttt{|   |-- agent\_hpo\_transformer\_v3.py} \quad 主程序\par
+            \texttt{|   |-- train\_transformer\_weights.py} \quad 权重头\par
+            \texttt{|   |-- taskb\_b1\_weights.py} \quad 特征/扰动/J\par
+            \texttt{|   |-- taskb\_benchmark.py} \quad 成像/指标\par
+            \texttt{|   |-- run\_sims.py / relabel.py} \quad 仿真/重标\par
+            \texttt{|   |-- check\_dataset.py / make\_inputs.py} \quad 质检/输入\par
+            \texttt{|   `-- legacy/} \quad v1、v2 旧版\par
+            \texttt{|-- configs/} \quad 搜索空间/best\_config\par
+            \texttt{|-- prompts/} \quad 任务提示词\par
+            \texttt{|-- docs/} \quad architecture.md\par
+            \texttt{`-- results/} \quad v1/v2/v3 结果快照\par
+            \vspace{0.6mm}
+            \textbf{重新封装}：运行 \texttt{python scripts/package\_agent.py} 重建 \texttt{dist/agent-hpo-transformer/}（同步代码/提示词/配置/结果；不含数据与 key；自动密钥扫描）。\par}
+        \end{block}
+
+        \column{0.42\textwidth}
+        \begin{block}{主程序结构}
+            \fontsize{7.2}{10.0}\selectfont\ziju{0.02}\raggedright
+            \textbf{入口}：{\color{TJPurple}main()} 解析参数并创建 {\color{TJPurple}HPOAgentV3}。\par\vspace{0.5mm}
+            \textbf{核心类}：{\color{TJPurple}state()} 汇总当前状态；{\color{TJPurple}execute(action)} 分发 7 类动作；{\color{TJPurple}\_call\_llm()} / {\color{TJPurple}fallback\_action()} 负责策略调用与失败回退；{\color{TJPurple}simulate\_scene()}、{\color{TJPurple}final\_test()} 负责仿真和最终测试。\par\vspace{0.5mm}
+            \textbf{工具函数}：{\color{TJPurple}\_sanitize\_hpo} 裁剪配置、{\color{TJPurple}\_train\_seed\_diag} 单 seed 训练与诊断、{\color{TJPurple}\_loss\_breakdown} 分项统计、{\color{TJPurple}\_make\_sim\_candidates} 仿真候选。\par\vspace{0.5mm}
+            \textbf{依赖}：{\color{TJPurple}TraceTransformerWeightHead} 与 {\color{TJPurple}\_trace\_features / \_compute\_J / \_apply\_perturb}；仿真调用 {\color{TJPurple}run\_sims.py} 等脚本。
+        \end{block}
+    \end{columns}
+\end{frame}
+
+% ---- 第 13 页：Agent 的分层结构 ----
+\begin{frame}{Agent 的分层结构}
+    \vspace{-3mm}
+    \centering
+    \includegraphics[width=\textwidth]{figs/p13_layers.png}
+\end{frame}
+
+% ---- 第 14 页：主要亮点 ----
+\begin{frame}{模型与 Agent 总结——优势}
+    \setbeamerfont{block title}{size=\small}
+    \vspace{-4mm}
+    \begin{columns}[T,onlytextwidth]
+        \column{0.49\textwidth}
+        \begin{block}{Transformer 权重头的优势}
+            \scriptsize\raggedright
+            \textbf{建模道间关系}：把 60 道回波作为 60 个 token，自注意力直接学习“哪道可信、哪道是坏道/强杂波”；4 头、2 层，仅 25,729 参数。\par\vspace{0.6mm}
+            \textbf{clean 上有增益}：v1 clean 4.08 cm，优于固定权重 4.59 cm 与 MLP 4.46 cm；OOD clean 2.86 cm，优于 3.54 / 3.46 cm。\par\vspace{0.6mm}
+            \textbf{可解释}：注意力热力图显示 4 个头关注不同道段，每道权重 $w_i$ 直接反映该道被放大或压低。\par\vspace{0.6mm}
+            \textbf{改动小}：沿用同一数据划分与物理加权 BP 流程（$I=\sum_i w_iJ_i$），只替换权重头即可训练。
+        \end{block}
+
+        \column{0.48\textwidth}
+        \begin{block}{Agent 避开的常见“老毛病”}
+            \scriptsize\raggedright
+            \textbf{乱输出 / 幻觉}：离散动作白名单 + JSON 校验与裁剪 + 重试 + 无 key 规则回退；v4 25 次 LLM 调用、0 次解析/API 错误。\par\vspace{0.6mm}
+            \textbf{重复空转}：重复 SET\_HPO 直接拒绝，不耗步、不训练；v4 未出现重复拒绝，并真正用上 AUGMENT 与 SELECT\_DATA。\par\vspace{0.6mm}
+            \textbf{评估泄漏 / 刷指标}：验证集选配置，test\_v1/v3/OOD 只在最终评估；目标从 val\_loss 对齐到 clean 定位误差（cm）。\par\vspace{0.6mm}
+            \textbf{预算 / 不可复现}：18 有效动作、6 次 trial、1 次仿真、40 分钟四重限制；固定 seed、配方 hash 缓存、JSONL 轨迹。
+        \end{block}
+    \end{columns}
+
+    \vspace{1.0mm}
+    {\scriptsize\textcolor{TJPurple}{\textbf{客观说明}：v4 val 定位误差 −10.1\%（3.97→3.57 cm），但 test\_v1 4.54 vs 4.48 cm 未改善，见下页。}}
+\end{frame}
+
+% ---- 第 15 页：不足与改进方向 ----
+\begin{frame}[t]{不足}
+    \vspace{1mm}
+    {\fontsize{7.15}{9.3}\selectfont\ziju{0.01}
+    \setlength{\tabcolsep}{3.5pt}
+    \renewcommand{\arraystretch}{1.14}
+    \begin{tabular}{@{}>{\raggedright\arraybackslash}p{1.35cm}>{\raggedright\arraybackslash}p{5.25cm}>{\raggedright\arraybackslash}p{6.35cm}@{}}
+        \toprule
+        \textbf{方面} & \textbf{不足} & \textbf{改进方向} \\
+        \midrule
+        泛化一致 & v4 val 定位误差 −10.1\%，但 test\_v1 4.54 vs 4.48 cm 未改善；val 仅 6 个目标场景且含 2 个 plywood（test 没有）。 & 按墙材分层重建 train/val（44/16）；目标改为均值 + 0.3×最差墙材；test 按墙材分别报告。 \\
+        Agent 稳定性 & v3 12 步仅 3 个 trial、重复 SET\_HPO、没用数据动作；v4 仍有 7 次重试 / 3 次 fallback（AUGMENT 超 384 缓存）；SIMULATE\_SCENE 未用。 & 缓存 384→768、单次 96→128，状态显示剩余；拒绝不耗步；fallback 轮换数据动作；加强软引导。 \\
+        数据与对照 & 已仿真 60 个场景，默认训练仅 32 个有目标场景 / 192 样本；仅 2 seeds；v3/v4 无同预算随机对照；新场景仿真未验证。 & 补同预算随机/规则对照与多种子；扩充 v1\_full 仿真；真正启用 SIMULATE\_SCENE 并记录。 \\
+        模型与指标 & 每道仅 1 个标量权重 + 12 维手工特征；mild/severe 与 v3 复杂墙无改善；代理指标与定位误差不完全一致。 & 更强模型 / 自动特征；多目标（均值、最差墙材、方差）；在 v3/OOD 与实测数据上验证。 \\
+        结论边界 & v5 改进尚未运行；2 seeds 差异小、无实测数据，不能宣称已解决泛化问题。 & 先跑通 v5 再看结果；补多种子与实测验证，并报告失败案例。 \\
+        \bottomrule
+    \end{tabular}}
+\end{frame}
+
+% ---- 第 16 页：未来展望与下一步工作 ----
+\begin{frame}{未来展望与下一步工作}
+    \setbeamerfont{block title}{size=\small}
+    \vspace{-4mm}
+    \begin{columns}[T,onlytextwidth]
+        \column{0.32\textwidth}
+        \begin{block}{更多数据}
+            \scriptsize\raggedright
+            补全 v1\_full 的 240 个配置仿真；覆盖更多墙材、厚度、目标数与扰动。\par\vspace{0.6mm}
+            加入实地测量数据；按墙材分层、多 seed 评估。\par\vspace{0.6mm}
+            让 Agent 的 SELECT\_DATA 有更大的场景池可选。
+        \end{block}
+        \column{0.02\textwidth}
+        \column{0.32\textwidth}
+        \begin{block}{更大模型}
+            \scriptsize\raggedright
+            层数 2→4/6，$d_\text{model}$、FFN 与头数增大；在算力与过拟合间做权衡。\par\vspace{0.6mm}
+            用可学习特征替代 12 维手工特征，减少先验依赖。\par\vspace{0.6mm}
+            探索预训练 / 微调与更强正则（dropout、权重衰减）。
+        \end{block}
+        \column{0.02\textwidth}
+        \column{0.32\textwidth}
+        \begin{block}{实测与仿真结合}
+            \scriptsize\raggedright
+            gprMax 仿真做预训练与数据增强；实测数据做微调与最终验证。\par\vspace{0.6mm}
+            研究 sim-to-real 差异：介电常数、粗糙墙、噪声与天线响应。\par\vspace{0.6mm}
+            Agent 用 SIMULATE\_SCENE 按需补场景，形成数据—模型闭环。
+        \end{block}
+    \end{columns}
+
+    \vspace{1.2mm}
+    \fcolorbox{TJPurple}{TJPurple!5}{\parbox{0.95\textwidth}{\scriptsize
+        \textbf{近期先做（v5 已写好方案）}：按墙材分层 val（44/16）+ 目标“均值 + 0.3×最差墙材” + SELECT\_DATA 至少 3 种墙材、每种 ≥4 场景 + 缓存 768；跑完后补同预算随机对照与多种子。}}
+\end{frame}
+
+% ---- 第 17 页：谢谢大家 ----
+\begin{frame}{}
+    \vfill
+    \centering
+    {\Huge\color{TJPurple}\bfseries 谢谢大家}\\[5mm]
+    {\large 请各位批评指正}\\[10mm]
+    {\small 陈习亮\quad 同济大学数学科学学院}\\[2mm]
+    {\footnotesize 大语言模型驱动的无监督优化 Agent——以穿墙雷达自聚焦参数整定为例}
+    \vfill
+\end{frame}
+
+% 后续页面逐页加入（下一轮先完成对话与原理问答）
+
+\end{document}
